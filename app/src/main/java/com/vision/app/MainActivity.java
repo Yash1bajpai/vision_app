@@ -85,6 +85,8 @@ public class MainActivity extends Activity {
     private final VisionPreferenceControls preferenceControls = new VisionPreferenceControls();
     private SavedPreferenceMemory savedPreferenceMemory;
     private boolean transientPreferenceOutput;
+    private TextView greetingView;
+    private static final String GREETING_TAG = "vision-greeting";
     private final Handler planHandler = new Handler(Looper.getMainLooper());
     private Runnable planTimeout;
     private long planToken;
@@ -188,6 +190,11 @@ public class MainActivity extends Activity {
         activeDialog.show();
     }
 
+    private void refreshGreeting() {
+        if (greetingView == null) return;
+        greetingView.setText(VisionGreeting.text(savedPreferenceMemory.preferredName(System.currentTimeMillis())));
+    }
+
     private void buildScreen() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -213,8 +220,10 @@ public class MainActivity extends Activity {
         header.addView(settings, new LinearLayout.LayoutParams(dp(42), dp(42)));
         root.addView(header);
 
-        TextView greeting = label("Welcome", 28, TEXT);
+        TextView greeting = label(VisionGreeting.text(savedPreferenceMemory.preferredName(System.currentTimeMillis())), 28, TEXT);
         greeting.setTypeface(null, android.graphics.Typeface.BOLD);
+        greeting.setTag(GREETING_TAG);
+        greetingView = greeting;
         LinearLayout.LayoutParams greetingParams = new LinearLayout.LayoutParams(-1, -2);
         greetingParams.setMargins(0, dp(38), 0, dp(4));
         root.addView(greeting, greetingParams);
@@ -344,14 +353,21 @@ public class MainActivity extends Activity {
                     return;
                 }
                 String savedResult = savedPreferenceMemory.handle(command, System.currentTimeMillis());
-                if (savedResult != null) { transientPreferenceOutput = true; activityText.setText(savedResult); return; }
+                if (savedResult != null) {
+                    transientPreferenceOutput = true;
+                    activityText.setText(savedResult);
+                    refreshGreeting();
+                    return;
+                }
                 String preferenceResult = preferenceControls.handle(command, SystemClock.elapsedRealtime());
                 if (preferenceResult != null) {
                     transientPreferenceOutput = true;
                     if (command.equalsIgnoreCase("show preferences")) {
                         preferenceResult += "\n\n" + savedPreferenceMemory.inspect(System.currentTimeMillis());
-                    } else if (command.equalsIgnoreCase("clear preferences") || command.equalsIgnoreCase("forget preference response_style")) {
+                    } else if (command.equalsIgnoreCase("clear preferences")) {
                         preferenceResult = "SESSION " + preferenceResult + "\n\n" + savedPreferenceMemory.clear(System.currentTimeMillis());
+                    } else if (command.equalsIgnoreCase("forget preference response_style")) {
+                        preferenceResult = "SESSION " + preferenceResult + "\n\n" + savedPreferenceMemory.clearStyle(System.currentTimeMillis());
                     } else if (command.equalsIgnoreCase("disable preference memory")) {
                         preferenceResult = "SESSION " + preferenceResult + "\n\n" + savedPreferenceMemory.disable();
                     }

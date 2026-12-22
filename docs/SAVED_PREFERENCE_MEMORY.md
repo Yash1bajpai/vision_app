@@ -12,10 +12,14 @@ session mode. It does not add conversation memory or change action authority.
    `save preference response_style standard` to save the one allowed value.
 3. `show preferences` shows both session and saved modes. `show saved preferences`
    shows only saved mode, its value and its expiry date/time.
-4. `forget preference response_style` and `clear preferences` delete both session
+4. `remember my name is <name>` (or `save preference preferred_name <name>`)
+   saves one optional name in the same encrypted record. `forget my name` removes
+   only the name; `forget saved preference response_style` removes only the style.
+5. `forget preference response_style` and `clear preferences` delete both session
    and saved values but retain their separate opt-ins. The saved-only equivalents
-   are `forget saved preference response_style` and `clear saved preferences`.
-5. `disable saved preference memory` deletes saved values and its opt-in.
+   are `forget saved preference response_style` and `clear saved preferences`
+   (`clear saved preferences` removes both saved values).
+6. `disable saved preference memory` deletes saved values and its opt-in.
    `disable preference memory` disables and clears both modes. Neither removes
    the cloud configuration; `cloud forget` remains separate.
 
@@ -30,6 +34,30 @@ provider prompts and action approvals are not styled or remembered by this
 feature. Preference controls are handled locally before request-context
 collection or provider routing. An executing plan still blocks new controls.
 
+## Remembered name (schema 2, 2026-12-22)
+
+One optional `preferred_name` value. It is not free-text memory:
+
+- Accepted only after the same separate opt-in as the style, and only through an
+  explicit save command. Off by default; enabling copies nothing.
+- Validation accepts Unicode letters with single spaces, hyphens, apostrophes or
+  full stops, at most 32 characters. Digits, quotes, angle brackets and control
+  characters (newlines, tabs) are rejected before any whitespace collapsing, so
+  multi-line or instruction-like input never becomes a stored value. Internal
+  whitespace is collapsed to single spaces.
+- The only use is the greeting text (`Welcome, Yash`). With no valid name the
+  greeting stays neutral (`Welcome`). The name is never model input, a recipient,
+  a command, a confirmation or an approval, and it never reaches a provider.
+- It has its own 30-day window from its own save. Saving the style does not renew
+  the name and forgetting the name does not touch the style or the opt-in.
+- `show saved preferences` lists it with its expiry; `forget my name` deletes it.
+
+The record is schema 2 (nine keys). Schema 1 records written by earlier builds are
+read with an empty name and upgraded to schema 2 on the next write without
+renewing any expiry. Unknown schema versions, extra fields, mismatched timestamps,
+oversized records, invalid names and clock rollback all fail closed: the record is
+wiped, the app reports unavailable and nothing is used.
+
 ## Storage and retention
 
 - Saved mode starts off. Its opt-in is separate from session memory and cloud
@@ -40,8 +68,8 @@ collection or provider routing. An executing plan still blocks new controls.
 - Expiry is checked before loading/using a value. An expired value is removed;
   an empty opted-in record remains until disable. This is not a background
   scheduled wipe while the app is closed.
-- A versioned record holds only opt-in, the enum, save/expiry timestamps and a
-  last-observed clock timestamp. Only ciphertext is written to the private
+- A versioned record holds only opt-in, the enum, the optional name, per-value
+  save/expiry timestamps and a last-observed clock timestamp. Only ciphertext is written to the private
   `vision_saved_preferences_v1` file. AES-256-GCM uses its own Android Keystore
   alias, `vision.preference.memory.v1`, not the cloud key. Random IVs and an
   authenticated domain label separate records. Backups remain disabled.
