@@ -8,6 +8,7 @@ What the app stores, where, and for how long. Verified against `main` (v0.12.0),
 |---|---|---|---|---|
 | Cloud provider API key | `CloudKeyStore` (`vision_cloud_key`) | Only when the user pastes a key in Cloud setup | Until the user chooses Forget | Forget in app; decrypt failure wipes it |
 | Response-style preference (`concise`/`standard`) | `PreferenceMemoryStore` (`vision_saved_preferences_v1`) | Only after separate opt-in | 30 days, then auto-expires | View/delete/clear in app; tamper or clock rollback fails closed and wipes |
+| Remembered name (`preferred_name`, letters/spaces/hyphens/apostrophes/full stops, max 32 chars) | `PreferenceMemoryStore` (`vision_saved_preferences_v1`, same encrypted record) | Only after separate opt-in plus an explicit `remember my name is <name>` or `save preference preferred_name <name>` | 30 days from that save, then auto-expires | `forget my name` / clear in app; tamper or clock rollback fails closed and wipes |
 
 No plaintext fallback, no logging, no other records. `allowBackup="false"`, `usesCleartextTraffic="false"`.
 

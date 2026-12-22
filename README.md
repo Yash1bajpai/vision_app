@@ -26,7 +26,7 @@ The recording uses scripted Android instrumentation against unchanged app code, 
 - **Communication boundaries:** replies to eligible captured notifications require confirmation. New direct messages open a prefilled composer after confirmation; opening a composer is not sending a message. Numeric calls open a dialer, never place the call.
 - **Calendar and voice:** one-hour calendar event creation after confirmation; offline push-to-talk fills a reviewable text draft, not an automatically executed command. It requires available on-device speech recognition.
 - **Optional cloud:** Groq, OpenRouter, OpenAI, Gemini or a custom HTTPS OpenAI-compatible endpoint. Adding a key enables fallback for unknown commands; ordinary validated actions can run without another proposal-review prompt. Risky confirmations remain. Provider usage may cost money.
-- **Limited preferences:** separate opt-in for an encrypted, saved `response_style` preference with a 30-day expiry and view/delete controls. It changes battery/network/time wording, not action approval. Session-only preferences expire after 60 seconds.
+- **Limited preferences:** separate opt-in for an encrypted saved `response_style` preference and an optional remembered name, each with its own 30-day expiry and view/delete controls. The style changes battery/network/time wording; the name is used only in the greeting. Neither changes action approval or becomes model input. Session-only preferences expire after 60 seconds.
 
 ## Architecture
 

@@ -511,3 +511,14 @@ passed on the merged tree; see the current status above. The maintainer reports
 push-to-talk listening/stop smoke checks. Automated voice tests use a fake backend
 and do not prove microphone accuracy, local speech model availability or every
 permission/OEM lifecycle case. These broader checks remain open.
+
+## Merged: remembered name in the opt-in saved-preference record
+
+`saved preference memory` now stores one optional `preferred_name` next to
+`response_style`, in the same encrypted record (schema 2, per-value save and
+expiry timestamps). Commands: `remember my name is <name>`,
+`save preference preferred_name <name>`, `forget my name`. The name is validated
+(letters, single spaces, hyphens, apostrophes, full stops; max 32 chars; control
+characters rejected) and used only for the greeting text. No chat history, model
+input, recipients or approvals. Schema 1 records are upgraded on the next write
+without renewing expiry. Merged to main 2026-12-22.
