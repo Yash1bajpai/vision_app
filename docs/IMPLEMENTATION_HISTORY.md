@@ -522,3 +522,17 @@ expiry timestamps). Commands: `remember my name is <name>`,
 characters rejected) and used only for the greeting text. No chat history, model
 input, recipients or approvals. Schema 1 records are upgraded on the next write
 without renewing expiry. Merged to main 2026-12-22.
+
+## Merged: bundled model catalog, landed inert (local-model slice 1)
+
+Main now carries the pinned model catalog and its validation as data plus pure
+Java: `CatalogEntry` validates every field that decides what would be downloaded
+and what it must hash to, and `ModelCatalog.parse` rejects the whole catalog on
+any structural problem or invalid entry rather than dropping entries. Two entries
+are pinned (Llama 3.2 1B and Qwen 2.5 1.5B, both Q4_K_M) with size, sha256,
+upstream commit, licence and template hint. Nothing reads it: no download,
+import, native code, permission, UI or provider wiring, so no behaviour change
+and no flag needed yet. `ModelCatalogTest` covers the shipped asset and the
+broken-entry set. First slice of bringing the on-device runtime to main in
+reviewed pieces; merged 2026-12-23.
+
