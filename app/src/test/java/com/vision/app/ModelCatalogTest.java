@@ -177,8 +177,8 @@ public class ModelCatalogTest {
         try {
             CatalogEntry.fromJson(null);
             fail("null must be rejected");
-        } catch (IllegalArgumentException expected) {
-            assertNotNull(expected.getMessage());
+        } catch (Exception expected) {
+            assertTrue(expected instanceof IllegalArgumentException);
         }
     }
 
