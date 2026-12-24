@@ -63,7 +63,11 @@ rejects a healthy neighbour in either order.
 
 ## What this slice does not add
 
-No download, no import, no delete, no model metadata store, no native code, no
-new permission, no UI, no provider wiring, and no change to any existing command.
-The catalog cannot be reached from the app, so it needs no feature flag yet; the
-flag arrives with the first slice that wires it.
+No download, no import, no delete, no native code, no new permission, no UI, no
+provider wiring, and no change to any existing command. The catalog cannot be
+reached from the app, so it needs no feature flag yet; the flag arrives with the
+first slice that wires it.
+
+The installed-model metadata store that arrived next (slice 2) is described in
+`docs/MODEL_METADATA_STORE.md`; it reads this catalog's field rules but nothing
+connects the two yet.
