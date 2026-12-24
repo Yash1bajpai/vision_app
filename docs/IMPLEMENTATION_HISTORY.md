@@ -536,3 +536,20 @@ and no flag needed yet. `ModelCatalogTest` covers the shipped asset and the
 broken-entry set. First slice of bringing the on-device runtime to main in
 reviewed pieces; merged 2026-12-23.
 
+## Merged: installed-model metadata store, still inert (local-model slice 2)
+
+Main now carries the record of which models are installed and the one place that
+writes it. `InstalledModel` validates every field in its constructor, so an invalid
+record cannot exist; `InstalledModelRegistry` owns the `models.json` document and
+rejects it whole on any structural problem; `ModelMetadataStore` lists, installs
+and deletes, publishing atomically and refusing to write over a document it could
+not read; `FileModelMetadataStorage` does the real file work (write a temp file,
+fsync, replace with one atomic rename, no non-atomic fallback). Delete removes the
+record first and the artifact second, so a crash leaves an unreferenced file rather
+than a record pointing at nothing. Everything is gated by
+`LocalModelFeature.METADATA_STORE_ENABLED`, which is false: with the flag off the
+store reports `DISABLED` without touching storage and every mutation throws.
+Nothing constructs it, so no behaviour change. 43 new JVM tests cover the field
+rules, the document, the store's failure paths and the real directory; merged
+2026-12-24. See `docs/MODEL_METADATA_STORE.md`.
+
