@@ -553,3 +553,16 @@ Nothing constructs it, so no behaviour change. 43 new JVM tests cover the field
 rules, the document, the store's failure paths and the real directory; merged
 2026-12-24. See `docs/MODEL_METADATA_STORE.md`.
 
+## Merged: artifact verification before an install publishes (local-model slice 3)
+
+Main can now prove a file is the model a record claims. `GgufHeader` parses the
+fixed 24-byte GGUF header (magic, version 2 or 3, tensor and metadata counts under
+ceilings); `ArtifactVerifier` streams an artifact once and checks exact size, header
+and sha256, reporting a result rather than throwing; `ModelInstaller` is the only
+route from a file on disk to a published record, verifying first and publishing
+second, so a record can never describe bytes that failed a check. A record with no
+pinned hash (a user import) is published with the hash of the bytes that were just
+verified. Nothing constructs the installer and the store's flag is still off, so no
+behaviour change. 35 new JVM tests cover the header, the verifier's failure set and
+the install order; merged 2026-12-25. See `docs/MODEL_ARTIFACT_VERIFICATION.md`.
+
