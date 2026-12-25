@@ -82,6 +82,8 @@ runtime:
 ## What this slice does not add
 
 No download, no import, no hashing of artifacts, no native code, no new permission,
-no UI, no provider wiring and no change to any existing command. Nothing constructs
+no UI, no provider wiring and no change to any existing command. (Slice 3 adds the
+checksum and GGUF header check that an install needs before it publishes a record;
+see `docs/MODEL_ARTIFACT_VERIFICATION.md`.) Nothing constructs
 the store, and the flag is off, so the class cannot change what the app does. The
 flag gets turned on in the slice that first wires a caller to it.
