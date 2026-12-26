@@ -75,5 +75,7 @@ mismatch can be shown to the person without hashing the file a second time.
 
 No download, no download manager, no move or rename of an artifact, no native code,
 no new permission, no UI, no provider wiring and no change to any existing command.
+(Slice 4 adds the staging and intake path that moves a file into the models directory
+before calling this verifier; see `docs/MODEL_ARTIFACT_INTAKE.md`.)
 Nothing constructs `ModelInstaller` or `ArtifactVerifier`, and the flag that gates
 the store is off, so the device cannot reach any of it yet.

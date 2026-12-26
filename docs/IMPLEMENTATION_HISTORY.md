@@ -566,3 +566,16 @@ verified. Nothing constructs the installer and the store's flag is still off, so
 behaviour change. 35 new JVM tests cover the header, the verifier's failure set and
 the install order; merged 2026-12-25. See `docs/MODEL_ARTIFACT_VERIFICATION.md`.
 
+## Merged: artifact intake, stage then publish then record (local-model slice 4)
+
+A model file now has one route into the models directory. `ModelArtifactStaging`
+streams an incoming stream into `<name>.part`, caps it at the record's byte count,
+flushes and syncs, then publishes it under the final name with one atomic rename,
+refusing to replace an existing file and removing its own part file on any failure.
+`ModelIntake` runs the whole route: stage, publish, then hand the published file to
+`ModelInstaller`, which verifies size, GGUF header and sha256 before a record exists.
+A file that failed verification is deleted; a file that passed but could not be
+recorded is kept and named in the error, so a retry does not pay for the transfer
+again. Nothing constructs the intake and the store's flag is still off. 21 new JVM
+tests; merged 2026-12-26. See `docs/MODEL_ARTIFACT_INTAKE.md`.
+
