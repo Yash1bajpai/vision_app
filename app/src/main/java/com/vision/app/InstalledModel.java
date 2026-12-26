@@ -69,8 +69,7 @@ public final class InstalledModel {
         require(id != null && id.matches("[a-z0-9][a-z0-9._-]{0,63}"), "id");
         require(displayName != null && !displayName.trim().isEmpty()
                 && displayName.length() <= MAX_DISPLAY_NAME_LENGTH, "displayName");
-        // A bare file name only: no separators, no traversal, and it must be a GGUF.
-        require(fileName != null && fileName.matches("[A-Za-z0-9._-]{1,96}\\.gguf"), "fileName");
+        require(isValidFileName(fileName), "fileName");
         require(sizeBytes >= MIN_SIZE_BYTES && sizeBytes <= MAX_SIZE_BYTES, "sizeBytes");
         require(sha256 == null || sha256.matches("[0-9a-f]{64}"), "sha256");
         require(SOURCE_CATALOG.equals(source) || SOURCE_IMPORT.equals(source), "source");
@@ -81,6 +80,15 @@ public final class InstalledModel {
 
     private static void require(boolean condition, String field) {
         if (!condition) throw new IllegalArgumentException("invalid installed model field: " + field);
+    }
+
+    /**
+     * A bare file name only: no separators, no traversal, and it must be a GGUF.
+     * Shared with the staging path so a name that can be recorded is also the only
+     * kind of name that can be written into the models directory.
+     */
+    static boolean isValidFileName(String fileName) {
+        return fileName != null && fileName.matches("[A-Za-z0-9._-]{1,96}\\.gguf");
     }
 
     public JSONObject toJson() throws JSONException {
