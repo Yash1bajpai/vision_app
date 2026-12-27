@@ -65,5 +65,6 @@ screen that starts it, where the size and the phone's free space are both on han
 
 No network, no download manager, no resume, no progress reporting, no free-space
 estimate, no native code, no new permission, no UI, no provider wiring and no change
-to any existing command. Nothing constructs `ModelIntake`, so the device cannot reach
+to any existing command. (Slice 5 adds the download that feeds this intake from a
+pinned catalog entry; see `docs/MODEL_DOWNLOAD.md`.) Nothing constructs `ModelIntake`, so the device cannot reach
 any of it.
