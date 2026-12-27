@@ -579,3 +579,16 @@ recorded is kept and named in the error, so a retry does not pay for the transfe
 again. Nothing constructs the intake and the store's flag is still off. 21 new JVM
 tests; merged 2026-12-26. See `docs/MODEL_ARTIFACT_INTAKE.md`.
 
+## Merged: download from a pinned catalog entry (local-model slice 5)
+
+A catalog model now has a route from its URL to an installed record. `ModelDownload`
+takes the pinned `CatalogEntry`, builds the record from that same entry so the URL and
+the hash can never disagree, and runs the bytes through `ModelIntake`, so nothing
+reaches `ModelInstaller` without passing `ArtifactVerifier` and nothing appears under
+the final file name before the transfer is complete. `HttpModelTransport` is the real
+transport: one HTTP GET, 200 only, connect 15 s and read 30 s, no retries, no resume,
+no cache, and a redirect may change host but not scheme, so an https download cannot
+be downgraded to plain http. `requireHttps` refuses anything but an https URL.
+Nothing constructs either class and the store's flag is still off. 20 new JVM tests,
+no network involved; merged 2026-12-27. See `docs/MODEL_DOWNLOAD.md`.
+
