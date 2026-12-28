@@ -592,3 +592,16 @@ be downgraded to plain http. `requireHttps` refuses anything but an https URL.
 Nothing constructs either class and the store's flag is still off. 20 new JVM tests,
 no network involved; merged 2026-12-27. See `docs/MODEL_DOWNLOAD.md`.
 
+## Merged: model manager for a caller (local-model slice 6)
+
+`LocalModelManager` ties the previous five slices together: `installed()` reports the
+store's snapshot, `download(id, nowMillis)` resolves the id in the catalog the manager
+was built with and runs the entry through `ModelDownload`, and `delete(id)` removes the
+record and then the file. A caller passes a catalog id, never a URL or a record, so
+only pinned models can be fetched and the size, hash and licence the bytes are checked
+against are the reviewed ones. Every refusal happens before anything is fetched or
+written: flag off is an `IllegalStateException`, a bad or unknown id an
+`IllegalArgumentException`, an already installed model an `IOException` that says to
+delete it first. Nothing constructs the manager and the flag is still off. 12 new JVM
+tests; merged 2026-12-28. See `docs/MODEL_MANAGER.md`.
+
