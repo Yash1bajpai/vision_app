@@ -62,5 +62,7 @@ to the screen that starts it, where the numbers are on hand.
 No download manager, no background scheduling, no resume, no progress reporting, no
 free-space estimate, no UI, no native code, no new permission (the manifest already
 declares `INTERNET`), no provider wiring and no change to any existing command.
+(Slice 6 adds the manager a caller would use to list, download and delete; see
+`docs/MODEL_MANAGER.md`.)
 Nothing constructs `ModelDownload` or `HttpModelTransport`, so the device cannot
 reach either.
