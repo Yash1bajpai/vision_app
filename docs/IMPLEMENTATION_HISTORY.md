@@ -605,3 +605,19 @@ written: flag off is an `IllegalStateException`, a bad or unknown id an
 delete it first. Nothing constructs the manager and the flag is still off. 12 new JVM
 tests; merged 2026-12-28. See `docs/MODEL_MANAGER.md`.
 
+## Merged: model screen, the first visible slice (local-model slice 7)
+
+The on-device model work is visible for the first time. Typing `models` or
+`open models` on the main screen opens `ModelScreenActivity`, which lists the bundled
+catalog, marks what is installed, and downloads or deletes through
+`LocalModelManager`. Downloads run the whole route: resolve the pinned entry, fetch,
+stage into a part file, publish atomically, verify size, GGUF header and sha256, then
+record; a failure records nothing and removes the file. One action at a time, off the
+main thread, with a plain status line in mint for done, warm for a problem and muted
+for information. `ModelScreenState` holds the rules with no Android types so they are
+testable without a device, and the activity only renders it. The screen has its own
+switch, `LocalModelFeature.MODEL_SCREEN_ENABLED`, on; the store's default stays off, so
+the screen is the only place that enables it and turning the switch off restores the
+old app exactly. 17 new JVM tests including screenshots inspected at 360dp; merged
+2026-12-29. See `docs/MODEL_SCREEN.md`.
+

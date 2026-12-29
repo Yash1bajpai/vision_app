@@ -1,0 +1,235 @@
+package com.vision.app;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.TextView;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowActivity;
+import static org.junit.Assert.*;
+
+/**
+ * The model screen as it actually renders and responds: catalog rows, the status line,
+ * a download, a delete, and the entry point from the main screen. Screenshots are
+ * written to the temporary directory so the layout can be inspected, not only asserted.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28, qualifiers="w360dp-h640dp-xxhdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class ModelScreenUiTest {
+
+    static final class FakeTransport implements ModelDownload.Transport {
+        byte[] bytes;
+        IOException failure;
+
+        @Override public InputStream open(String url) throws IOException {
+            if (failure != null) throw failure;
+            return new ByteArrayInputStream(bytes == null ? new byte[0] : bytes);
+        }
+    }
+
+    static byte[] artifact() {
+        return ArtifactVerifierTest.artifact(3, 150, 24, 1024 * 1024);
+    }
+
+    static String sha(byte[] bytes) throws Exception {
+        return ArtifactVerifierTest.sha(bytes);
+    }
+
+    static CatalogEntry entry(String id, String fileName, byte[] bytes, String sha) {
+        return new CatalogEntry(id, "Model " + id, fileName, bytes.length, sha,
+                "https://huggingface.co/Qwen/" + id + "/resolve/main/" + fileName,
+                "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9",
+                "Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0", "chatml", 1024);
+    }
+
+    @After public void clearSeams() {
+        ModelScreenActivity.setManagerFactoryForTesting(null);
+        ModelScreenActivity.setExecutorForTesting(null);
+    }
+
+    static List<String> texts(View view) {
+        List<String> out = new ArrayList<>();
+        collect(view, out);
+        return out;
+    }
+
+    static void collect(View view, List<String> out) {
+        if (view instanceof TextView) {
+            CharSequence text = ((TextView) view).getText();
+            if (text != null && text.length() > 0) out.add(text.toString());
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collect(group.getChildAt(i), out);
+        }
+    }
+
+    static Button button(View view, String label) {
+        if (view instanceof Button && label.contentEquals(((Button) view).getText())) return (Button) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button found = button(group.getChildAt(i), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    static void capture(ModelScreenActivity activity, String name) throws Exception {
+        View root = activity.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1080, 1920);
+        Bitmap bitmap = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888);
+        root.draw(new Canvas(bitmap));
+        try (FileOutputStream out = new FileOutputStream(
+                new File(System.getProperty("java.io.tmpdir"), name))) {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+        }
+    }
+
+    /** A screen wired to a manager over a real directory and a fake transport. */
+    ActivityController<ModelScreenActivity> screen(File modelsDir, byte[] bytes, FakeTransport transport)
+            throws Exception {
+        final ModelMetadataStore store = new ModelMetadataStore(
+                new FileModelMetadataStorage(modelsDir), true);
+        final List<CatalogEntry> catalog = Arrays.asList(
+                entry("model-a", "model-a.gguf", bytes, sha(bytes)),
+                entry("model-b", "model-b.gguf", bytes, sha(bytes)));
+        ModelScreenActivity.setManagerFactoryForTesting(activity ->
+                new LocalModelManager(store, modelsDir, transport, catalog));
+        ModelScreenActivity.setExecutorForTesting(Runnable::run);
+        return Robolectric.buildActivity(ModelScreenActivity.class).setup();
+    }
+
+    @Test public void theScreenListsTheCatalogAndInstallsAndDeletesThroughTheManager() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-ui-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Models"));
+        assertTrue(shown.toString(), shown.contains("Model model-a"));
+        assertTrue(shown.toString(), shown.contains("Model model-b"));
+        assertTrue(shown.toString(), shown.contains("No models installed yet."));
+        assertEquals(2, count(activity, "Download"));
+        capture(activity, "vision-models-empty.png");
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Installed Model model-a."));
+        assertTrue(shown.toString(), shown.contains("1 MB  \u2022  Installed"));
+        assertEquals(1, count(activity, "Download"));
+        assertEquals(1, count(activity, "Delete"));
+        assertTrue(new File(modelsDir, "model-a.gguf").isFile());
+        capture(activity, "vision-models-installed.png");
+
+        button(activity.getWindow().getDecorView(), "Delete").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Deleted Model model-a."));
+        assertEquals(2, count(activity, "Download"));
+        assertFalse(new File(modelsDir, "model-a.gguf").exists());
+        capture(activity, "vision-models-deleted.png");
+    }
+
+    @Test public void aFailedDownloadShowsTheReasonAndKeepsTheCatalog() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-fail-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.failure = new IOException("no connection");
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        String status = null;
+        for (String text : shown) {
+            if (text.startsWith("Could not install")) status = text;
+        }
+        assertNotNull(shown.toString(), status);
+        assertTrue(status, status.contains("no connection"));
+        assertEquals(2, count(activity, "Download"));
+        assertFalse(new File(modelsDir, "model-a.gguf").exists());
+        capture(activity, "vision-models-failed.png");
+    }
+
+    @Test public void theMainScreenOpensTheModelScreenOnCommand() throws Exception {
+        ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = controller.get();
+        Field inputField = MainActivity.class.getDeclaredField("inputField");
+        inputField.setAccessible(true);
+        ((EditText) inputField.get(activity)).setText("open models");
+        Button send = sendButton(activity.getWindow().getDecorView());
+        assertNotNull(send);
+        send.performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        ShadowActivity shadow = Shadows.shadowOf(activity);
+        Intent started = shadow.getNextStartedActivity();
+        assertNotNull("the command must open the model screen", started);
+        assertEquals(ModelScreenActivity.class.getName(), started.getComponent().getClassName());
+    }
+
+    static int count(ModelScreenActivity activity, String label) {
+        return countIn(activity.getWindow().getDecorView(), label);
+    }
+
+    static int countIn(View view, String label) {
+        int total = 0;
+        if (view instanceof Button && label.contentEquals(((Button) view).getText())) total++;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) total += countIn(group.getChildAt(i), label);
+        }
+        return total;
+    }
+
+    static Button sendButton(View view) {
+        if (view instanceof Button && "\u2191".contentEquals(((Button) view).getText())) return (Button) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button found = sendButton(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+}

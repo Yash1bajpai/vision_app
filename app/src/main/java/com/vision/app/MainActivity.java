@@ -339,6 +339,11 @@ public class MainActivity extends Activity {
                     activityText.setText(providerResult);
                     return;
                 }
+                if (command.equalsIgnoreCase("models") || command.equalsIgnoreCase("open models")) {
+                    startActivity(new Intent(this, ModelScreenActivity.class));
+                    activityText.setText("MODELS\n\nOpened the model screen.");
+                    return;
+                }
                 if (command.equalsIgnoreCase("forget context")) {
                     clearSessionContext();
                     activityText.setText("CONTEXT CLEARED");
