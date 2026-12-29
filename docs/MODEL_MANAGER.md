@@ -52,7 +52,7 @@ after which the same id can be downloaded again.
 
 ## What this slice does not add
 
-No UI, no screen, no background work, no progress reporting, no free-space estimate,
-no native code, no new permission, no provider wiring and no change to any existing
-command. Nothing constructs `LocalModelManager`, so the device cannot reach it, and
+No background work, no progress reporting, no free-space estimate, no native code,
+no new permission, no provider wiring and no change to any existing command.
+(Slice 7 adds the model screen that uses this manager; see `docs/MODEL_SCREEN.md`.) Nothing constructs `LocalModelManager`, so the device cannot reach it, and
 the flag that would enable it is still off.
