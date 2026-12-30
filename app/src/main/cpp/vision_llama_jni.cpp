@@ -43,8 +43,8 @@ Java_com_vision_app_LlamaEngine_nativeOpen(
 
     backend_ready();
 
+    // Defaults are what we want: mmap on, no GPU offload, all layers resident.
     llama_model_params model_params = llama_model_default_params();
-    model_params.use_mmap = true;
     llama_model * model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (model == nullptr) return 0;
 
