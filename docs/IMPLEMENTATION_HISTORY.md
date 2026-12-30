@@ -621,3 +621,17 @@ the screen is the only place that enables it and turning the switch off restores
 old app exactly. 17 new JVM tests including screenshots inspected at 360dp; merged
 2026-12-29. See `docs/MODEL_SCREEN.md`.
 
+## Merged: model runtime contract, inert (local-model slice 8)
+
+Loading a model now has a defined order and typed refusals, with the native engine left
+as an injected seam. `LocalModelRuntime` takes a catalog id, never a path or a URL, and
+returns either a handle or one refusal: NOT_ENABLED, NO_ENGINE, ALREADY_LOADED,
+NOT_IN_CATALOG, STORE_UNREADABLE, NOT_INSTALLED, ARTIFACT_MISSING, ARTIFACT_INVALID or
+ENGINE_FAILED. The order is switch, engine, nothing loaded, catalog, readable store,
+record, file present, and the bytes re-verified against the recorded size, GGUF header
+and sha256 before the engine sees the file, so a file replaced or truncated after
+installation is refused rather than loaded. A failed load retains nothing and the next
+attempt starts clean. `LocalModelFeature.RUNTIME_ENABLED` is false and nothing
+constructs the runtime, so no load can happen on a device. 17 new JVM tests; merged
+2026-12-30. See `docs/MODEL_RUNTIME.md`.
+
