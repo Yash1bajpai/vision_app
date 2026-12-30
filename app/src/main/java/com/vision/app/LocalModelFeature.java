@@ -15,5 +15,8 @@ public final class LocalModelFeature {
     /** On: the model screen may list, download and delete, through its own store instance. */
     public static final boolean MODEL_SCREEN_ENABLED = true;
 
+    /** Off: nothing can load a model into memory, whatever engine is attached. */
+    public static final boolean RUNTIME_ENABLED = false;
+
     private LocalModelFeature() { }
 }

@@ -40,8 +40,8 @@ source.
 
 ## What the screen does not do
 
-No model is loaded or run: the runtime that would use a downloaded file is not on main
-yet. The screen has no settings, no progress bar, no free-space estimate, no cancel,
+No model is loaded or run: `LocalModelRuntime` defines the load contract but its switch
+is off and no engine exists on main (see `docs/MODEL_RUNTIME.md`). The screen has no settings, no progress bar, no free-space estimate, no cancel,
 and no way to add a model outside the pinned catalog. Those are later slices, and
 each one has to keep the same rule: the catalog is the only source and verification
 happens before a record exists.
