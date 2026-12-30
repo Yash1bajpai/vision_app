@@ -635,3 +635,17 @@ attempt starts clean. `LocalModelFeature.RUNTIME_ENABLED` is false and nothing
 constructs the runtime, so no load can happen on a device. 17 new JVM tests; merged
 2026-12-30. See `docs/MODEL_RUNTIME.md`.
 
+## Merged: on-device engine, Java side (local-model slice 9a)
+
+The Java half of the llama.cpp engine he chose. `LlamaEngine implements
+LocalModelRuntime.Engine`: `open(entry, artifact)` passes the artifact's absolute path,
+the catalog entry's default context and a bounded thread count (1 to 8, default 4) to
+two JNI calls, and returns a handle that releases the native side exactly once. Every
+native outcome becomes an `IOException` the runtime maps to `ENGINE_FAILED`: a missing
+library, a zero handle, or a native failure. A build without the library is not an
+error, because the native build lands separately: `isAvailable()` is false, `open`
+refuses with a plain message, and a JVM test asserts the real engine cannot crash on a
+missing shared object. Nothing constructs it and RUNTIME_ENABLED is false. 9 new JVM
+tests; merged 2026-12-30. The native build (submodule, CMake, JNI, Gradle, NDK on all
+three CI jobs, both ABIs) is the next slice; see `docs/MODEL_ENGINE.md`.
+
