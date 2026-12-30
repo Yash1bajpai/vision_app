@@ -649,3 +649,16 @@ missing shared object. Nothing constructs it and RUNTIME_ENABLED is false. 9 new
 tests; merged 2026-12-30. The native build (submodule, CMake, JNI, Gradle, NDK on all
 three CI jobs, both ABIs) is the next slice; see `docs/MODEL_ENGINE.md`.
 
+## Merged: on-device engine, native build (local-model slice 9b)
+
+llama.cpp is now a submodule pinned at 2cbca389, built through CMake as a static
+library with examples, tools, server, tests and curl off, and linked into one
+libvision_llama.so for arm64-v8a and x86_64. vision_llama_jni.cpp implements the two
+native methods LlamaEngine declares: nativeOpen loads the model with mmap and creates a
+context sized by the catalog entry's defaultCtx and the thread count the Java side
+passed, freeing everything it created on any failure; nativeClose releases the context
+and the model and is safe on a zero handle. Both workflows now check out submodules and
+install ndk;26.1.10909125 and cmake;3.22.1. No generation yet. RUNTIME_ENABLED is still
+false and nothing constructs the engine. CI is the first build for this slice; see
+docs/MODEL_ENGINE_NATIVE.md.
+
