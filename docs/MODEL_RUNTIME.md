@@ -70,7 +70,9 @@ interface Handle extends Closeable { String id(); }
 
 Whatever ends up loading the file implements those two methods. The runtime never
 looks inside the artifact beyond verification and never knows what the engine does with
-it.
+it. `LlamaEngine` is the implementation for the chosen runtime (llama.cpp); its native
+build lands in a later slice, and until then it reports itself unavailable and every
+load refuses with `ENGINE_FAILED` rather than crashing.
 
 ## Tests
 
