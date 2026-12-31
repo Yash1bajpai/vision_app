@@ -60,6 +60,16 @@ public class LocalModelRuntimeTest {
         FakeHandle handle;
         boolean closeThrows;
 
+        String answer = "a short answer";
+        IOException answerFailure;
+        RuntimeException answerCrash;
+        boolean answerNull;
+        long answerDelayMillis;
+        int generates;
+        String seenPrompt;
+        int seenMaxTokens;
+        int seenTimeoutMillis;
+
         @Override public LocalModelRuntime.Handle open(CatalogEntry entry, File artifact) throws IOException {
             opens++;
             seenEntry = entry;
@@ -68,6 +78,24 @@ public class LocalModelRuntimeTest {
             if (crash != null) throw crash;
             if (returnNull) return null;
             return handle == null ? new FakeHandle(entry.id) : handle;
+        }
+
+        @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
+                int maxNewTokens, int timeoutMillis) throws IOException {
+            generates++;
+            seenPrompt = prompt;
+            seenMaxTokens = maxNewTokens;
+            seenTimeoutMillis = timeoutMillis;
+            if (answerDelayMillis > 0) {
+                try {
+                    Thread.sleep(answerDelayMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (answerFailure != null) throw answerFailure;
+            if (answerCrash != null) throw answerCrash;
+            return answerNull ? null : answer;
         }
     }
 
@@ -107,6 +135,111 @@ public class LocalModelRuntimeTest {
         assertFalse(runtime.isLoaded());
         assertNull(runtime.loadedId());
         assertEquals(0, fixture.engine.opens);
+    }
+
+    @Test public void aLoadedModelAnswersOneQuestionInsideItsLimits() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        fixture.engine.answer = "  forty-two  ";
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+        assertTrue(runtime.load("model-a").ok());
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("  what is six times seven?  ");
+
+        assertTrue(result.message, result.ok());
+        assertEquals("forty-two", result.text);
+        assertFalse(result.timedOut);
+        assertEquals(1, fixture.engine.generates);
+        assertEquals("what is six times seven?", fixture.engine.seenPrompt);
+        assertEquals(LocalModelRuntime.MAX_NEW_TOKENS, fixture.engine.seenMaxTokens);
+        assertEquals(LocalModelRuntime.TIMEOUT_MILLIS, fixture.engine.seenTimeoutMillis);
+    }
+
+    @Test public void aQuestionWithNothingLoadedIsRefused() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("hello");
+
+        assertFalse(result.ok());
+        assertEquals(LocalModelRuntime.Refusal.NOT_LOADED, result.refusal);
+        assertEquals(0, fixture.engine.generates);
+    }
+
+    @Test public void anEmptyOrOversizedQuestionIsRefusedBeforeTheEngine() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+        assertTrue(runtime.load("model-a").ok());
+
+        LocalModelRuntime.GenerationResult empty = runtime.generate("   ");
+        assertFalse(empty.ok());
+        assertEquals(LocalModelRuntime.Refusal.PROMPT_INVALID, empty.refusal);
+
+        StringBuilder long_ = new StringBuilder();
+        for (int i = 0; i < LocalModelRuntime.MAX_PROMPT_CHARS + 1; i++) long_.append('x');
+        LocalModelRuntime.GenerationResult oversized = runtime.generate(long_.toString());
+        assertFalse(oversized.ok());
+        assertEquals(LocalModelRuntime.Refusal.PROMPT_INVALID, oversized.refusal);
+        assertEquals(0, fixture.engine.generates);
+    }
+
+    @Test public void anEngineThatCannotAnswerKeepsItsOwnWords() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        fixture.engine.answerFailure = new IOException("out of memory");
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+        assertTrue(runtime.load("model-a").ok());
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("hello");
+
+        assertFalse(result.ok());
+        assertEquals(LocalModelRuntime.Refusal.ENGINE_FAILED, result.refusal);
+        assertTrue(result.message, result.message.contains("out of memory"));
+        assertTrue(runtime.isLoaded());
+    }
+
+    @Test public void anEngineThatAnswersWithNothingIsAFailureNotAnEmptyAnswer() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        fixture.engine.answerNull = true;
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+        assertTrue(runtime.load("model-a").ok());
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("hello");
+
+        assertFalse(result.ok());
+        assertEquals(LocalModelRuntime.Refusal.ENGINE_FAILED, result.refusal);
+    }
+
+    @Test public void anAnswerThatRunsPastTheBudgetIsReportedAsCutShort() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        fixture.engine.answer = "half an ans";
+        fixture.engine.answerDelayMillis = 40L;
+        LocalModelRuntime runtime = new LocalModelRuntime(fixture.store, modelsDir,
+                fixture.engine, fixture.catalog, true, 10);
+        assertTrue(runtime.load("model-a").ok());
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("hello");
+
+        assertTrue(result.ok());
+        assertTrue(result.timedOut);
+        assertEquals("half an ans", result.text);
+        assertEquals(10, fixture.engine.seenTimeoutMillis);
+    }
+
+    @Test public void generationIsOffWithTheRuntimeOff() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, LocalModelFeature.RUNTIME_ENABLED);
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("hello");
+
+        assertFalse(result.ok());
+        assertEquals(LocalModelRuntime.Refusal.NOT_ENABLED, result.refusal);
+        assertEquals(0, fixture.engine.generates);
     }
 
     @Test public void theModelScreenFactoryCarriesTheLoadSwitchAndTheDefaultDoesNot() throws Exception {

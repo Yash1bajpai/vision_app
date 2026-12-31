@@ -184,6 +184,11 @@ public class ModelScreenStateTest {
     /** A store with model-a installed and its file on disk, plus a runtime over a fake engine. */
     ModelScreenState loadedState(ModelMetadataStoreTest.FakeStorage storage,
             LocalModelRuntimeTest.FakeEngine engine) throws Exception {
+        return loadedState(storage, engine, LocalModelRuntime.TIMEOUT_MILLIS);
+    }
+
+    ModelScreenState loadedState(ModelMetadataStoreTest.FakeStorage storage,
+            LocalModelRuntimeTest.FakeEngine engine, int timeoutMillis) throws Exception {
         byte[] bytes = artifact();
         String sha = sha(bytes);
         List<CatalogEntry> catalog = Arrays.asList(
@@ -197,7 +202,8 @@ public class ModelScreenStateTest {
         }
         LocalModelManager manager = new LocalModelManager(store, folder.getRoot(),
                 new FakeTransport(), catalog);
-        LocalModelRuntime runtime = new LocalModelRuntime(store, folder.getRoot(), engine, catalog, true);
+        LocalModelRuntime runtime = new LocalModelRuntime(store, folder.getRoot(), engine, catalog,
+                true, timeoutMillis);
         return new ModelScreenState(manager, runtime);
     }
 
@@ -284,6 +290,112 @@ public class ModelScreenStateTest {
 
         assertTrue(state.delete("model-a"));
         assertEquals("Deleted Model model-a.", state.status());
+    }
+
+    @Test public void anAnswerIsShownAndTheStatusSaysHowLongItTook() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "six times seven is forty-two.";
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+        assertEquals("", state.reply());
+
+        assertTrue(state.generate("what is six times seven?"));
+        assertEquals("six times seven is forty-two.", state.reply());
+        assertTrue(state.status(), state.status().startsWith("Answered in "));
+        assertEquals(ModelScreenState.StatusKind.GOOD, state.statusKind());
+        assertFalse(state.isBusy());
+        assertTrue(engine.seenPrompt, engine.seenPrompt.startsWith("<|im_start|>user\n"));
+        assertTrue(engine.seenPrompt, engine.seenPrompt.contains("what is six times seven?"));
+    }
+
+    @Test public void anAnswerThatProducesNothingSaysSoInsteadOfShowingAnEmptyReply() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "   ";
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+
+        assertFalse(state.generate("hello"));
+        assertEquals("", state.reply());
+        assertEquals("The model produced nothing usable. Try a shorter question.", state.status());
+        assertEquals(ModelScreenState.StatusKind.BAD, state.statusKind());
+    }
+
+    @Test public void anAnswerThatRunsOutOfTimeSaysSo() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "half an ans";
+        engine.answerDelayMillis = 40L;
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine, 10);
+        assertTrue(state.load("model-a"));
+
+        assertTrue(state.generate("hello"));
+        assertEquals("half an ans", state.reply());
+        assertEquals("The model stopped at the time limit, so this answer is cut short.",
+                state.status());
+        assertEquals(ModelScreenState.StatusKind.INFO, state.statusKind());
+    }
+
+    @Test public void anEmptyAnswerThatRanOutOfTimeIsReportedAsATimeOut() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "";
+        engine.answerDelayMillis = 40L;
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine, 10);
+        assertTrue(state.load("model-a"));
+
+        assertFalse(state.generate("hello"));
+        assertEquals("", state.reply());
+        assertEquals("The model did not finish in time. Try a shorter question.", state.status());
+    }
+
+    @Test public void askingWithNothingLoadedOrAnEmptyQuestionIsRefused() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+
+        assertFalse(state.generate("hello"));
+        assertEquals("Load a model before asking it anything.", state.status());
+
+        assertTrue(state.load("model-a"));
+        assertFalse(state.generate("   "));
+        assertEquals("Type a question first.", state.status());
+        assertEquals(0, engine.generates);
+    }
+
+    @Test public void aQuestionLongerThanTheScreenAllowsIsRefused() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+        StringBuilder long_ = new StringBuilder();
+        for (int i = 0; i < ModelScreenState.MAX_QUESTION_CHARS + 1; i++) long_.append('x');
+
+        assertFalse(state.generate(long_.toString()));
+        assertEquals("Keep the question under 400 characters.", state.status());
+        assertEquals(0, engine.generates);
+    }
+
+    @Test public void anEngineThatCannotAnswerKeepsItsWordsOnTheScreen() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answerFailure = new IOException("not enough memory");
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+
+        assertFalse(state.generate("hello"));
+        assertEquals("Could not answer: the model could not answer: not enough memory.",
+                state.status());
+        assertEquals("", state.reply());
+        assertEquals(ModelScreenState.StatusKind.BAD, state.statusKind());
+    }
+
+    @Test public void loadingAnotherModelClearsTheLastAnswer() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "an answer";
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+        assertTrue(state.generate("hello"));
+        assertEquals("an answer", state.reply());
+
+        assertTrue(state.unload());
+        assertEquals("", state.reply());
+        assertTrue(state.load("model-a"));
+        assertEquals("", state.reply());
     }
 
     @Test public void sizesReadInDecimalUnits() {

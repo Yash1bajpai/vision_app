@@ -1,13 +1,22 @@
-// The only native surface of the on-device engine: load a model, release a model.
+// The native surface of the on-device engine: load a model, release a model, answer
+// one question.
 //
-// The Java side owns every rule about what may be loaded (see LlamaEngine and
-// LocalModelRuntime). This file does two things and reports failure by returning 0,
+// The Java side owns every rule about what may be loaded and what may be asked (see
+// LlamaEngine and LocalModelRuntime). This file reports failure by returning 0 or null,
 // so the Java layer turns it into a typed refusal instead of a crash.
+//
+// Generation is bounded twice over, because a slow phone must never hang the screen:
+// at most max_tokens new tokens, and a wall-clock deadline checked before every token.
+// The deadline is checked between tokens, so one slow decode can still overshoot it;
+// the Java side measures the elapsed time as well and says so when the answer was cut.
 
 #include <jni.h>
 
+#include <algorithm>
+#include <chrono>
 #include <new>
 #include <string>
+#include <vector>
 
 #include "llama.h"
 
@@ -67,6 +76,80 @@ Java_com_vision_app_LlamaEngine_nativeOpen(
     loaded->model = model;
     loaded->context = context;
     return reinterpret_cast<jlong>(loaded);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vision_app_LlamaEngine_nativeGenerate(
+        JNIEnv * env, jclass, jlong handle, jstring prompt, jint max_tokens, jint timeout_millis) {
+    if (env == nullptr || handle == 0 || prompt == nullptr) return nullptr;
+    if (max_tokens <= 0 || timeout_millis <= 0) return nullptr;
+
+    LoadedModel * loaded = reinterpret_cast<LoadedModel *>(handle);
+    if (loaded->model == nullptr || loaded->context == nullptr) return nullptr;
+
+    const char * chars = env->GetStringUTFChars(prompt, nullptr);
+    if (chars == nullptr) return nullptr;
+    std::string text(chars);
+    env->ReleaseStringUTFChars(prompt, chars);
+    if (text.empty()) return nullptr;
+
+    const llama_vocab * vocab = llama_model_get_vocab(loaded->model);
+    if (vocab == nullptr) return nullptr;
+
+    const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(loaded->context));
+    if (n_ctx <= 0) return nullptr;
+
+    // Tokenize, growing once if the first guess was too small.
+    std::vector<llama_token> tokens(std::max<size_t>(32, text.size() + 8));
+    int32_t n_tokens = llama_tokenize(vocab, text.c_str(), static_cast<int32_t>(text.size()),
+            tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+    if (n_tokens < 0) {
+        const size_t needed = static_cast<size_t>(-n_tokens);
+        if (needed == 0 || needed > static_cast<size_t>(n_ctx)) return nullptr;
+        tokens.resize(needed);
+        n_tokens = llama_tokenize(vocab, text.c_str(), static_cast<int32_t>(text.size()),
+                tokens.data(), static_cast<int32_t>(tokens.size()), true, true);
+    }
+    if (n_tokens <= 0) return nullptr;
+    // Refuse rather than silently truncate the question or overflow the context.
+    if (n_tokens + max_tokens > n_ctx) return nullptr;
+
+    // Each answer starts clean: no tokens from an earlier question stay in the cache.
+    llama_memory_t memory = llama_get_memory(loaded->context);
+    if (memory != nullptr) llama_memory_clear(memory, true);
+
+    llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (chain == nullptr) return nullptr;
+    llama_sampler_chain_add(chain, llama_sampler_init_greedy());
+
+    const auto deadline = std::chrono::steady_clock::now()
+            + std::chrono::milliseconds(timeout_millis);
+    std::string answer;
+    bool first = true;
+    llama_token token = 0;
+    bool failed = false;
+
+    for (int32_t generated = 0; generated < max_tokens; generated++) {
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        llama_batch batch = first
+                ? llama_batch_get_one(tokens.data(), n_tokens)
+                : llama_batch_get_one(&token, 1);
+        first = false;
+        if (llama_decode(loaded->context, batch) != 0) {
+            failed = true;
+            break;
+        }
+        token = llama_sampler_sample(chain, loaded->context, -1);
+        if (llama_vocab_is_eog(vocab, token)) break;
+        char piece[256];
+        const int32_t length = llama_token_to_piece(vocab, token, piece,
+                static_cast<int32_t>(sizeof(piece)), 0, false);
+        if (length > 0) answer.append(piece, static_cast<size_t>(length));
+    }
+
+    llama_sampler_free(chain);
+    if (failed) return nullptr;
+    return env->NewStringUTF(answer.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
