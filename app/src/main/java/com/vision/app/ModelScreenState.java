@@ -12,8 +12,10 @@ import java.util.Locale;
  *
  * Every action goes through {@link LocalModelManager}, which means the pinned catalog
  * is the only source, the bytes are verified before a record exists, and a refusal is
- * reported as a sentence rather than thrown at the screen. The activity renders this
- * and nothing else.
+ * reported as a sentence rather than thrown at the screen. Loading goes through
+ * {@link LocalModelRuntime}, which re-verifies the file and then asks the engine for a
+ * handle; a refusal keeps its own words, so the screen says what actually went wrong.
+ * The activity renders this and nothing else.
  */
 public final class ModelScreenState {
     /** One catalog entry as the screen shows it. */
@@ -22,12 +24,14 @@ public final class ModelScreenState {
         public final String title;
         public final String sizeLabel;
         public final boolean installed;
+        public final boolean loaded;
 
-        Row(CatalogEntry entry, boolean installed) {
+        Row(CatalogEntry entry, boolean installed, boolean loaded) {
             this.id = entry.id;
             this.title = entry.displayName;
             this.sizeLabel = sizeLabel(entry.sizeBytes);
             this.installed = installed;
+            this.loaded = loaded;
         }
     }
 
@@ -35,13 +39,23 @@ public final class ModelScreenState {
     public enum StatusKind { NONE, INFO, GOOD, BAD }
 
     private final LocalModelManager manager;
+    private final LocalModelRuntime runtime;
     private String status = "";
     private StatusKind kind = StatusKind.NONE;
     private boolean busy;
 
     public ModelScreenState(LocalModelManager manager) {
+        this(manager, null);
+    }
+
+    /**
+     * @param runtime the runtime the Load action may use, or null when the screen was
+     *                built without one, in which case no row offers to load
+     */
+    public ModelScreenState(LocalModelManager manager, LocalModelRuntime runtime) {
         if (manager == null) throw new IllegalArgumentException("manager is null");
         this.manager = manager;
+        this.runtime = runtime;
     }
 
     public boolean isAvailable() {
@@ -60,11 +74,22 @@ public final class ModelScreenState {
         return kind;
     }
 
-    /** The catalog, with whether each entry is installed. */
+    /** Whether this screen may open a model in memory: the load switch and a runtime both present. */
+    public boolean canLoad() {
+        return runtime != null && runtime.isEnabled();
+    }
+
+    /** The id of the loaded model, or null when nothing is loaded. */
+    public String loadedId() {
+        return runtime == null ? null : runtime.loadedId();
+    }
+
+    /** The catalog, with whether each entry is installed and whether it is the loaded one. */
     public List<Row> rows() {
+        String loaded = loadedId();
         List<Row> rows = new ArrayList<>();
         for (CatalogEntry entry : manager.catalog()) {
-            rows.add(new Row(entry, manager.isInstalled(entry.id)));
+            rows.add(new Row(entry, manager.isInstalled(entry.id), entry.id.equals(loaded)));
         }
         return rows;
     }
@@ -124,6 +149,10 @@ public final class ModelScreenState {
     public boolean delete(String id) {
         if (busy) return false;
         Row row = row(id);
+        if (runtime != null && id != null && id.equals(runtime.loadedId())) {
+            set("Unload " + (row == null ? id : row.title) + " before deleting it.", StatusKind.BAD);
+            return false;
+        }
         busy = true;
         try {
             manager.delete(id);
@@ -141,6 +170,49 @@ public final class ModelScreenState {
         } finally {
             busy = false;
         }
+    }
+
+    /**
+     * Opens one installed model in memory through the runtime. Returns whether it is loaded now.
+     *
+     * A refusal keeps the runtime's own words, so a file that no longer matches its
+     * record, an engine that is not in this build, or a device without the memory to hold
+     * the model all reach the screen as the sentence that describes them.
+     */
+    public boolean load(String id) {
+        if (busy) return false;
+        Row row = row(id);
+        String title = row == null ? id : row.title;
+        if (!canLoad()) {
+            set("Loading a model is off.", StatusKind.INFO);
+            return false;
+        }
+        if (row == null || !row.installed) {
+            set("Install " + title + " before loading it.", StatusKind.BAD);
+            return false;
+        }
+        busy = true;
+        try {
+            LocalModelRuntime.LoadResult result = runtime.load(id);
+            if (!result.ok()) {
+                set("Could not load " + title + ": " + result.message + ".", StatusKind.BAD);
+                return false;
+            }
+            set("Loaded " + title + ".", StatusKind.GOOD);
+            return true;
+        } finally {
+            busy = false;
+        }
+    }
+
+    /** Releases the loaded model, if there is one. Returns whether something was released. */
+    public boolean unload() {
+        if (runtime == null || runtime.loadedId() == null) return false;
+        Row row = row(runtime.loadedId());
+        String title = row == null ? runtime.loadedId() : row.title;
+        runtime.unload();
+        set("Unloaded " + title + ".", StatusKind.INFO);
+        return true;
     }
 
     private void set(String text, StatusKind statusKind) {

@@ -662,3 +662,19 @@ install ndk;26.1.10909125 and cmake;3.22.1. No generation yet. RUNTIME_ENABLED i
 false and nothing constructs the engine. CI is the first build for this slice; see
 docs/MODEL_ENGINE_NATIVE.md.
 
+
+## Merged: on-device engine, first load action (local-model slice 9c)
+
+The first slice where a person can see the runtime do something. An installed row on the
+Models screen now offers Load, which builds the one enabled runtime in the app
+(`LocalModelRuntime.forModelScreenLoad`, carrying its own switch
+`LocalModelFeature.LOAD_ACTION_ENABLED`) and opens the model in memory through the JNI
+bridge built in slice 9b. The switch is scoped to that action: the ordinary runtime
+constructor still reads `RUNTIME_ENABLED`, which stays false, so nothing else in the app
+can load anything. A load runs on the screen's background thread, and every refusal
+reaches the status line in its own words: the file no longer matching its record, an
+engine that is not in this build, or a phone without the memory. A failed load leaves
+the row installed and Load offered again; a loaded row shows Loaded, swaps the button
+to Unload, and cannot be deleted until it is unloaded; leaving the screen releases the
+model. Constructing the engine loads no library, so the screen still opens without one.
+9 new JVM tests (454 total); merged 2026-12-31. See `docs/MODEL_LOAD_ACTION.md`.

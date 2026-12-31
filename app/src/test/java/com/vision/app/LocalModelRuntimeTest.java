@@ -109,6 +109,24 @@ public class LocalModelRuntimeTest {
         assertEquals(0, fixture.engine.opens);
     }
 
+    @Test public void theModelScreenFactoryCarriesTheLoadSwitchAndTheDefaultDoesNot() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+
+        LocalModelRuntime plain = new LocalModelRuntime(fixture.store, modelsDir, fixture.engine,
+                fixture.catalog);
+        assertFalse(plain.isEnabled());
+        assertFalse(plain.load("model-a").ok());
+
+        LocalModelRuntime screen = LocalModelRuntime.forModelScreenLoad(fixture.store, modelsDir,
+                fixture.engine, fixture.catalog);
+        assertEquals(LocalModelFeature.LOAD_ACTION_ENABLED, screen.isEnabled());
+        assertTrue(LocalModelFeature.LOAD_ACTION_ENABLED);
+        LocalModelRuntime.LoadResult result = screen.load("model-a");
+        assertTrue(result.message, result.ok());
+        assertEquals("model-a", screen.loadedId());
+    }
+
     @Test public void anInstalledVerifiedModelLoads() throws Exception {
         File modelsDir = folder.newFolder("models");
         Fixture fixture = new Fixture(modelsDir);
