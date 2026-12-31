@@ -61,9 +61,20 @@ public class ModelScreenUiTest {
             };
         }
 
+        int streamedPieces;
+        /** Called after each piece is pushed, so a test can look at the screen mid-answer. */
+        Runnable afterPiece;
+
         @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
-                int maxNewTokens, int timeoutMillis) {
+                int maxNewTokens, int timeoutMillis, LocalModelRuntime.TokenSink sink) {
             seenPrompt = prompt;
+            if (sink != null && answer != null) {
+                for (int i = 0; i < answer.length(); i += 5) {
+                    streamedPieces++;
+                    sink.onToken(answer.substring(i, Math.min(answer.length(), i + 5)));
+                    if (afterPiece != null) afterPiece.run();
+                }
+            }
             return answer;
         }
     }
@@ -339,6 +350,45 @@ public class ModelScreenUiTest {
         assertNotNull(shown.toString(), status);
         assertTrue(engine.seenPrompt, engine.seenPrompt.contains("what is six times seven?"));
         assertTrue(engine.seenPrompt, engine.seenPrompt.contains("<|im_start|>assistant"));
+        assertTrue(shown.toString(), shown.contains("Answered by Model model-a on this phone."));
+        assertTrue("the answer must stream, not arrive in one piece", engine.streamedPieces > 1);
+        capture(activity, "vision-models-answered.png");
+    }
+
+    @Test public void theAnswerCardFillsInWhileTheModelIsStillWriting() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-stream-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        final FakeEngine engine = new FakeEngine();
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport, engine);
+        final ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        button(activity.getWindow().getDecorView(), "Load").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        // Look at the screen from inside the first piece: that is what streaming has to mean.
+        final List<String> firstPiece = new java.util.ArrayList<>();
+        engine.afterPiece = () -> {
+            if (firstPiece.isEmpty()) firstPiece.addAll(texts(activity.getWindow().getDecorView()));
+        };
+
+        field(activity.getWindow().getDecorView()).setText("what is six times seven?");
+        button(activity.getWindow().getDecorView(), "Ask").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertTrue(firstPiece.toString(), firstPiece.contains("Answer"));
+        assertTrue(firstPiece.toString(), firstPiece.contains("six t"));
+        assertFalse("the whole answer must not be on screen after one piece",
+                firstPiece.contains("six times seven is forty-two."));
+        assertTrue(firstPiece.toString(), firstPiece.contains("Answering\u2026"));
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("six times seven is forty-two."));
+        assertTrue(shown.toString(), shown.contains("Answered by Model model-a on this phone."));
         capture(activity, "vision-models-answered.png");
     }
 

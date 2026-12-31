@@ -79,6 +79,7 @@ in memory for this to ask.
 
 ## What is still not here
 
-No streaming, no conversation history, no sampling controls beyond greedy, and no wiring
-into the assistant's own conversation: the screen asks one question at a time and keeps
-only the last answer.
+No conversation history, no sampling controls beyond greedy, and no wiring into the
+assistant's own conversation: the screen asks one question at a time and keeps only the
+last answer. See [streaming answers](MODEL_STREAMING.md) (slice 9e), which fills the card
+in as the answer is written.

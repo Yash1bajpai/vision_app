@@ -62,6 +62,12 @@ public final class LocalModelRuntime implements Closeable {
         String id();
     }
 
+    /** Where an answer goes while it is still being written. */
+    public interface TokenSink {
+        /** One piece of the answer, in the order the model produced it. */
+        void onToken(String piece);
+    }
+
     /** The native inference code, whatever it turns out to be. */
     public interface Engine {
         Handle open(CatalogEntry entry, File artifact) throws IOException;
@@ -71,11 +77,12 @@ public final class LocalModelRuntime implements Closeable {
          *
          * @param maxNewTokens the most tokens the answer may contain
          * @param timeoutMillis the wall-clock budget the answer must fit in
-         * @return the answer, which may be empty when the model had nothing to add
+         * @param sink where each piece goes as it is produced, or null to wait for the whole
+         * @return the whole answer, which may be empty when the model had nothing to add
          * @throws IOException when the engine could not produce an answer at all
          */
-        String generate(Handle handle, String prompt, int maxNewTokens, int timeoutMillis)
-                throws IOException;
+        String generate(Handle handle, String prompt, int maxNewTokens, int timeoutMillis,
+                TokenSink sink) throws IOException;
     }
 
     /** What one question produced: an answer, or a refusal with its own words. */
@@ -283,6 +290,17 @@ public final class LocalModelRuntime implements Closeable {
      * caller must be able to say so rather than present a half answer as a whole one.
      */
     public GenerationResult generate(String prompt) {
+        return generate(prompt, null);
+    }
+
+    /**
+     * Asks the loaded model one question and hands each piece to the sink as it is produced.
+     *
+     * The bounds are the same as the plain call, and so is the reporting: the sink is a
+     * convenience for showing progress, never a source of truth about the answer. The
+     * result still carries the whole text and whether it was cut short.
+     */
+    public GenerationResult generate(String prompt, TokenSink sink) {
         if (!enabled) {
             return GenerationResult.refused(Refusal.NOT_ENABLED, "local model runtime is off");
         }
@@ -301,7 +319,7 @@ public final class LocalModelRuntime implements Closeable {
         long started = System.currentTimeMillis();
         String text;
         try {
-            text = engine.generate(loaded, question, MAX_NEW_TOKENS, timeoutMillis);
+            text = engine.generate(loaded, question, MAX_NEW_TOKENS, timeoutMillis, sink);
         } catch (IOException e) {
             return GenerationResult.refused(Refusal.ENGINE_FAILED,
                     "the model could not answer: " + e.getMessage());

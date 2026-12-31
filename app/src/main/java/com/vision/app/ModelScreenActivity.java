@@ -80,6 +80,9 @@ public final class ModelScreenActivity extends Activity {
     private ModelScreenState state;
     private TextView statusView;
     private LinearLayout listView;
+    /** The answer as it arrives, before the runtime has finished with it. */
+    private String streamingReply = "";
+    private TextView replyTextView;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -203,6 +206,7 @@ public final class ModelScreenActivity extends Activity {
     private void render() {
         if (statusView == null || listView == null) return;
         listView.removeAllViews();
+        replyTextView = null;
         if (!LocalModelFeature.MODEL_SCREEN_ENABLED) {
             statusView.setText("Model screen is off.");
             return;
@@ -217,8 +221,9 @@ public final class ModelScreenActivity extends Activity {
             statusView.setText("Model screen is off.");
             return;
         }
-        if (!state.reply().isEmpty()) {
-            listView.addView(replyView(state.reply()));
+        String answer = state.reply().isEmpty() ? streamingReply : state.reply();
+        if (!answer.trim().isEmpty()) {
+            listView.addView(replyView(answer));
         }
         if (state.canLoad() && state.loadedId() != null) {
             listView.addView(promptView());
@@ -254,7 +259,10 @@ public final class ModelScreenActivity extends Activity {
         return row;
     }
 
-    /** The last answer, kept apart from the status line so it reads as the model's words. */
+    /**
+     * The answer, kept apart from the status line so it reads as the model's words, with
+     * the line that says which model wrote it and that it never left the phone.
+     */
     private View replyView(String reply) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -264,6 +272,11 @@ public final class ModelScreenActivity extends Activity {
         TextView text = label(reply, 14, TEXT);
         text.setPadding(0, dp(6), 0, 0);
         card.addView(text);
+        replyTextView = text;
+
+        String title = state.loadedTitle();
+        card.addView(label("Answered by " + (title.isEmpty() ? "the loaded model" : title)
+                + " on this phone.", 11, MUTED));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.setMargins(0, 0, 0, dp(10));
@@ -361,10 +374,23 @@ public final class ModelScreenActivity extends Activity {
         statusView.setText("Thinking\u2026");
         statusView.setTextColor(MUTED);
         setButtonsEnabled(false);
+        streamingReply = "";
         runWork(() -> {
-            state.generate(question);
+            state.generate(question, piece -> {
+                streamingReply = streamingReply + piece;
+                final String soFar = streamingReply;
+                runOnUiThread(() -> showPiece(soFar));
+            });
             runOnUiThread(this::render);
         });
+    }
+
+    /** Repaints the answer card with what has arrived so far, building it on the first piece. */
+    private void showPiece(String soFar) {
+        if (replyTextView == null) render();
+        if (replyTextView != null) replyTextView.setText(soFar);
+        statusView.setText("Answering\u2026");
+        statusView.setTextColor(MUTED);
     }
 
     private void onLoad(ModelScreenState.Row row) {

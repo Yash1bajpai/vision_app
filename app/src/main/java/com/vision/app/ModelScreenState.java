@@ -234,6 +234,25 @@ public final class ModelScreenState {
      * empty reply.
      */
     public boolean generate(String question) {
+        return generate(question, null);
+    }
+
+    /** The title of the loaded model, or an empty string when nothing is loaded. */
+    public String loadedTitle() {
+        String loaded = loadedId();
+        if (loaded == null) return "";
+        Row row = row(loaded);
+        return row == null ? loaded : row.title;
+    }
+
+    /**
+     * Asks the loaded model one question, handing each piece to the sink as it is produced.
+     *
+     * The sink only decides when the screen repaints; the answer and its status still come
+     * from the runtime, so a stream that stops early is reported exactly like a plain
+     * answer that was cut short.
+     */
+    public boolean generate(String question, LocalModelRuntime.TokenSink sink) {
         if (busy) return false;
         if (!canLoad()) {
             set("Loading a model is off.", StatusKind.INFO);
@@ -255,7 +274,7 @@ public final class ModelScreenState {
         busy = true;
         try {
             String prompt = ChatPrompt.forHint(templateHint(runtime.loadedId()), asked);
-            LocalModelRuntime.GenerationResult result = runtime.generate(prompt);
+            LocalModelRuntime.GenerationResult result = runtime.generate(prompt, sink);
             if (!result.ok()) {
                 reply = "";
                 set("Could not answer: " + result.message + ".", StatusKind.BAD);
