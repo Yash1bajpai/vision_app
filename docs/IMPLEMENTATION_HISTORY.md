@@ -693,3 +693,16 @@ usable, did not finish in time, or the engine's own words. The field and Ask but
 only while a model is loaded, on the same `LOAD_ACTION_ENABLED` switch, so a user who
 never opens the screen sees no change. 26 new JVM tests (480 total); merged 2026-12-31.
 See `docs/MODEL_GENERATION.md`.
+
+## Merged: on-device engine, streaming answers (local-model slice 9e)
+
+The answer arrives while it is written. `nativeGenerateStream` shares one generation loop
+with the plain call and hands each piece to a Java sink (`LocalModelRuntime.TokenSink`) as
+it is produced; the runtime keeps the same token cap, deadline and refusal order, so the
+sink is a way to show progress and never a source of truth about the answer. The screen
+fills the same answer card in piece by piece, says `Thinking…` until the first piece and
+`Answering…` after it, and still ends on the runtime's own sentence, so a stalled stream
+keeps what it wrote and says it was cut short while a stream that produced nothing leaves
+no card at all. Under the answer the card now says which model answered and that it ran on
+the phone, from the loaded model's catalog entry. 6 new JVM tests (486 total); merged
+2026-12-31. See `docs/MODEL_STREAMING.md`.

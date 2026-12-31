@@ -36,8 +36,8 @@ public final class LlamaEngine implements LocalModelRuntime.Engine {
         void close(long handle);
 
         /** Returns the answer, which may be empty, or null when the model could not answer. */
-        String generate(long handle, String prompt, int maxTokens, int timeoutMillis)
-                throws IOException;
+        String generate(long handle, String prompt, int maxTokens, int timeoutMillis,
+                LocalModelRuntime.TokenSink sink) throws IOException;
     }
 
     /** The real library, loaded at most once per process. */
@@ -75,9 +75,10 @@ public final class LlamaEngine implements LocalModelRuntime.Engine {
             nativeClose(handle);
         }
 
-        @Override public String generate(long handle, String prompt, int maxTokens, int timeoutMillis)
-                throws IOException {
-            return nativeGenerate(handle, prompt, maxTokens, timeoutMillis);
+        @Override public String generate(long handle, String prompt, int maxTokens,
+                int timeoutMillis, LocalModelRuntime.TokenSink sink) throws IOException {
+            if (sink == null) return nativeGenerate(handle, prompt, maxTokens, timeoutMillis);
+            return nativeGenerateStream(handle, prompt, maxTokens, timeoutMillis, sink);
         }
     }
 
@@ -89,6 +90,10 @@ public final class LlamaEngine implements LocalModelRuntime.Engine {
     /** Implemented in app/src/main/cpp; returns null when the model could not answer. */
     private static native String nativeGenerate(long handle, String prompt, int maxTokens,
             int timeoutMillis);
+
+    /** The same, handing every piece to the sink as it is produced. */
+    private static native String nativeGenerateStream(long handle, String prompt, int maxTokens,
+            int timeoutMillis, LocalModelRuntime.TokenSink sink);
 
     private final Native library;
     private final int threads;
@@ -129,8 +134,15 @@ public final class LlamaEngine implements LocalModelRuntime.Engine {
         return new LlamaHandle(entry.id, handle, library);
     }
 
-    @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
+    /** Answers without streaming: the whole text arrives at once. */
+    public String generate(LocalModelRuntime.Handle handle, String prompt,
             int maxNewTokens, int timeoutMillis) throws IOException {
+        return generate(handle, prompt, maxNewTokens, timeoutMillis, null);
+    }
+
+    @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
+            int maxNewTokens, int timeoutMillis, LocalModelRuntime.TokenSink sink)
+            throws IOException {
         if (!(handle instanceof LlamaHandle)) {
             throw new IOException("this engine did not open that model");
         }
@@ -141,7 +153,7 @@ public final class LlamaEngine implements LocalModelRuntime.Engine {
         if (nativeHandle == 0L) {
             throw new IOException("the model is no longer loaded");
         }
-        return library.generate(nativeHandle, prompt, maxNewTokens, timeoutMillis);
+        return library.generate(nativeHandle, prompt, maxNewTokens, timeoutMillis, sink);
     }
 
     /** A loaded model. Closing it releases the native handle exactly once. */

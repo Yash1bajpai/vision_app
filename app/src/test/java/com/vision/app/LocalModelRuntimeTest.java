@@ -81,7 +81,8 @@ public class LocalModelRuntimeTest {
         }
 
         @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
-                int maxNewTokens, int timeoutMillis) throws IOException {
+                int maxNewTokens, int timeoutMillis, LocalModelRuntime.TokenSink sink)
+                throws IOException {
             generates++;
             seenPrompt = prompt;
             seenMaxTokens = maxNewTokens;
@@ -95,7 +96,13 @@ public class LocalModelRuntimeTest {
             }
             if (answerFailure != null) throw answerFailure;
             if (answerCrash != null) throw answerCrash;
-            return answerNull ? null : answer;
+            if (answerNull) return null;
+            if (sink != null && answer != null) {
+                for (int i = 0; i < answer.length(); i += 5) {
+                    sink.onToken(answer.substring(i, Math.min(answer.length(), i + 5)));
+                }
+            }
+            return answer;
         }
     }
 
@@ -153,6 +160,26 @@ public class LocalModelRuntimeTest {
         assertEquals("what is six times seven?", fixture.engine.seenPrompt);
         assertEquals(LocalModelRuntime.MAX_NEW_TOKENS, fixture.engine.seenMaxTokens);
         assertEquals(LocalModelRuntime.TIMEOUT_MILLIS, fixture.engine.seenTimeoutMillis);
+    }
+
+    @Test public void thePiecesOfAnAnswerArriveAsTheyAreProduced() throws Exception {
+        File modelsDir = folder.newFolder("models");
+        Fixture fixture = new Fixture(modelsDir);
+        fixture.engine.answer = "forty-two, said the model";
+        LocalModelRuntime runtime = fixture.runtime(modelsDir, true);
+        assertTrue(runtime.load("model-a").ok());
+        final StringBuilder streamed = new StringBuilder();
+        final int[] calls = {0};
+
+        LocalModelRuntime.GenerationResult result = runtime.generate("six times seven?",
+                piece -> {
+                    calls[0]++;
+                    streamed.append(piece);
+                });
+
+        assertTrue(result.message, result.ok());
+        assertEquals(result.text, streamed.toString());
+        assertTrue("the answer must arrive in more than one piece", calls[0] > 1);
     }
 
     @Test public void aQuestionWithNothingLoadedIsRefused() throws Exception {

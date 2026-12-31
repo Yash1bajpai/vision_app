@@ -58,12 +58,19 @@ public class LlamaEngineTest {
         int seenMaxTokens;
         int seenTimeoutMillis;
 
-        @Override public String generate(long handle, String prompt, int maxTokens, int timeoutMillis) {
+        String[] pieces = {"an ", "answer"};
+
+        @Override public String generate(long handle, String prompt, int maxTokens,
+                int timeoutMillis, LocalModelRuntime.TokenSink sink) {
             generates++;
             seenPrompt = prompt;
             seenMaxTokens = maxTokens;
             seenTimeoutMillis = timeoutMillis;
-            return answerNull ? null : answer;
+            if (answerNull) return null;
+            if (sink != null) {
+                for (String piece : pieces) sink.onToken(piece);
+            }
+            return answer;
         }
     }
 
@@ -159,6 +166,28 @@ public class LlamaEngineTest {
         assertEquals(64, library.seenMaxTokens);
         assertEquals(8000, library.seenTimeoutMillis);
         assertEquals(77L, library.handle);
+    }
+
+    @Test public void generateHandsEveryPieceToTheSinkAndStillReturnsTheWholeAnswer() throws Exception {
+        FakeNative library = new FakeNative();
+        LlamaEngine engine = new LlamaEngine(library, 4);
+        LocalModelRuntime.Handle handle = engine.open(entry(), artifact());
+        final StringBuilder streamed = new StringBuilder();
+
+        String answer = engine.generate(handle, "hello", 64, 8000, streamed::append);
+
+        assertEquals("an answer", answer);
+        assertEquals("an answer", streamed.toString());
+        assertEquals(1, library.generates);
+    }
+
+    @Test public void generateWithoutASinkTakesThePlainPath() throws Exception {
+        FakeNative library = new FakeNative();
+        LlamaEngine engine = new LlamaEngine(library, 4);
+        LocalModelRuntime.Handle handle = engine.open(entry(), artifact());
+
+        assertEquals("an answer", engine.generate(handle, "hello", 64, 8000));
+        assertEquals(1, library.generates);
     }
 
     @Test public void generateRefusesAHandleThisEngineDidNotOpen() throws Exception {

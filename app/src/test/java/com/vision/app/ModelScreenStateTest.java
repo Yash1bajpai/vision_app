@@ -308,6 +308,34 @@ public class ModelScreenStateTest {
         assertTrue(engine.seenPrompt, engine.seenPrompt.contains("what is six times seven?"));
     }
 
+    @Test public void theAnswerArrivesPieceByPieceAndEndsAsTheSameText() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.answer = "six times seven is forty-two.";
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+        final StringBuilder streamed = new StringBuilder();
+        final int[] calls = {0};
+
+        assertTrue(state.generate("what is six times seven?", piece -> {
+            calls[0]++;
+            streamed.append(piece);
+        }));
+
+        assertEquals("six times seven is forty-two.", state.reply());
+        assertEquals(state.reply(), streamed.toString());
+        assertTrue("the card must be able to fill in", calls[0] > 1);
+    }
+
+    @Test public void theScreenKnowsWhichModelAnswered() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertEquals("", state.loadedTitle());
+        assertTrue(state.load("model-a"));
+        assertEquals("Model model-a", state.loadedTitle());
+        assertTrue(state.unload());
+        assertEquals("", state.loadedTitle());
+    }
+
     @Test public void anAnswerThatProducesNothingSaysSoInsteadOfShowingAnEmptyReply() throws Exception {
         LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
         engine.answer = "   ";
