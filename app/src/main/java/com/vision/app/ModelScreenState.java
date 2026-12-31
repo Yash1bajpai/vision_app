@@ -38,8 +38,12 @@ public final class ModelScreenState {
     /** How a status line should read: plain information, a success, or a problem. */
     public enum StatusKind { NONE, INFO, GOOD, BAD }
 
+    /** The longest question the screen will send. The runtime caps the templated text. */
+    static final int MAX_QUESTION_CHARS = 400;
+
     private final LocalModelManager manager;
     private final LocalModelRuntime runtime;
+    private String reply = "";
     private String status = "";
     private StatusKind kind = StatusKind.NONE;
     private boolean busy;
@@ -77,6 +81,11 @@ public final class ModelScreenState {
     /** Whether this screen may open a model in memory: the load switch and a runtime both present. */
     public boolean canLoad() {
         return runtime != null && runtime.isEnabled();
+    }
+
+    /** The last answer, or an empty string when there is none to show. */
+    public String reply() {
+        return reply;
     }
 
     /** The id of the loaded model, or null when nothing is loaded. */
@@ -198,6 +207,7 @@ public final class ModelScreenState {
                 set("Could not load " + title + ": " + result.message + ".", StatusKind.BAD);
                 return false;
             }
+            reply = "";
             set("Loaded " + title + ".", StatusKind.GOOD);
             return true;
         } finally {
@@ -211,8 +221,77 @@ public final class ModelScreenState {
         Row row = row(runtime.loadedId());
         String title = row == null ? runtime.loadedId() : row.title;
         runtime.unload();
+        reply = "";
         set("Unloaded " + title + ".", StatusKind.INFO);
         return true;
+    }
+
+    /**
+     * Asks the loaded model one short question and keeps its answer for the screen.
+     *
+     * Nothing here can hang: the runtime bounds the answer in tokens and time, and every
+     * outcome that is not a usable answer is a sentence in the status line rather than an
+     * empty reply.
+     */
+    public boolean generate(String question) {
+        if (busy) return false;
+        if (!canLoad()) {
+            set("Loading a model is off.", StatusKind.INFO);
+            return false;
+        }
+        if (runtime.loadedId() == null) {
+            set("Load a model before asking it anything.", StatusKind.BAD);
+            return false;
+        }
+        String asked = question == null ? "" : question.trim();
+        if (asked.isEmpty()) {
+            set("Type a question first.", StatusKind.BAD);
+            return false;
+        }
+        if (asked.length() > MAX_QUESTION_CHARS) {
+            set("Keep the question under " + MAX_QUESTION_CHARS + " characters.", StatusKind.BAD);
+            return false;
+        }
+        busy = true;
+        try {
+            String prompt = ChatPrompt.forHint(templateHint(runtime.loadedId()), asked);
+            LocalModelRuntime.GenerationResult result = runtime.generate(prompt);
+            if (!result.ok()) {
+                reply = "";
+                set("Could not answer: " + result.message + ".", StatusKind.BAD);
+                return false;
+            }
+            reply = result.text;
+            if (reply.isEmpty()) {
+                set(result.timedOut
+                        ? "The model did not finish in time. Try a shorter question."
+                        : "The model produced nothing usable. Try a shorter question.",
+                        StatusKind.BAD);
+                return false;
+            }
+            if (result.timedOut) {
+                set("The model stopped at the time limit, so this answer is cut short.",
+                        StatusKind.INFO);
+                return true;
+            }
+            set("Answered in " + duration(result.elapsedMillis) + ".", StatusKind.GOOD);
+            return true;
+        } finally {
+            busy = false;
+        }
+    }
+
+    /** The catalog's template hint for a model id, or null when it has none. */
+    private String templateHint(String id) {
+        for (CatalogEntry entry : manager.catalog()) {
+            if (entry.id.equals(id)) return entry.templateHint;
+        }
+        return null;
+    }
+
+    private static String duration(long millis) {
+        if (millis < 1000L) return "under a second";
+        return Math.round(millis / 1000.0) + " seconds";
     }
 
     private void set(String text, StatusKind statusKind) {

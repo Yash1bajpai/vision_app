@@ -50,7 +50,11 @@ public final class LocalModelRuntime implements Closeable {
         /** The stored model list could not be read. */
         STORE_UNREADABLE,
         /** The engine refused to open the file or failed while doing it. */
-        ENGINE_FAILED
+        ENGINE_FAILED,
+        /** Nothing is loaded, so there is nothing to ask. */
+        NOT_LOADED,
+        /** The question is empty or longer than the runtime will send. */
+        PROMPT_INVALID
     }
 
     /** A loaded model. Closing it releases the engine's resources. */
@@ -61,6 +65,48 @@ public final class LocalModelRuntime implements Closeable {
     /** The native inference code, whatever it turns out to be. */
     public interface Engine {
         Handle open(CatalogEntry entry, File artifact) throws IOException;
+
+        /**
+         * Answers one question from a loaded model, bounded in tokens and time.
+         *
+         * @param maxNewTokens the most tokens the answer may contain
+         * @param timeoutMillis the wall-clock budget the answer must fit in
+         * @return the answer, which may be empty when the model had nothing to add
+         * @throws IOException when the engine could not produce an answer at all
+         */
+        String generate(Handle handle, String prompt, int maxNewTokens, int timeoutMillis)
+                throws IOException;
+    }
+
+    /** What one question produced: an answer, or a refusal with its own words. */
+    public static final class GenerationResult {
+        public final String text;
+        public final Refusal refusal;
+        public final String message;
+        /** True when the answer stopped at the time budget rather than at its end. */
+        public final boolean timedOut;
+        public final long elapsedMillis;
+
+        private GenerationResult(String text, Refusal refusal, String message,
+                boolean timedOut, long elapsedMillis) {
+            this.text = text;
+            this.refusal = refusal;
+            this.message = message;
+            this.timedOut = timedOut;
+            this.elapsedMillis = elapsedMillis;
+        }
+
+        public boolean ok() {
+            return text != null;
+        }
+
+        static GenerationResult answered(String text, boolean timedOut, long elapsedMillis) {
+            return new GenerationResult(text, null, null, timedOut, elapsedMillis);
+        }
+
+        static GenerationResult refused(Refusal refusal, String message) {
+            return new GenerationResult(null, refusal, message, false, 0L);
+        }
     }
 
     public static final class LoadResult {
@@ -87,11 +133,19 @@ public final class LocalModelRuntime implements Closeable {
         }
     }
 
+    /** The most new tokens one answer may contain. */
+    public static final int MAX_NEW_TOKENS = 64;
+    /** The wall-clock budget one answer must fit in. */
+    public static final int TIMEOUT_MILLIS = 8_000;
+    /** The longest prompt this runtime will send, as a backstop under the screen's own cap. */
+    public static final int MAX_PROMPT_CHARS = 1_024;
+
     private final ModelMetadataStore store;
     private final File modelsDirectory;
     private final Engine engine;
     private final Map<String, CatalogEntry> catalog = new LinkedHashMap<>();
     private final boolean enabled;
+    private final int timeoutMillis;
     private Handle handle;
 
     public LocalModelRuntime(ModelMetadataStore store, File modelsDirectory, Engine engine,
@@ -117,6 +171,12 @@ public final class LocalModelRuntime implements Closeable {
      */
     LocalModelRuntime(ModelMetadataStore store, File modelsDirectory, Engine engine,
             List<CatalogEntry> catalog, boolean enabled) {
+        this(store, modelsDirectory, engine, catalog, enabled, TIMEOUT_MILLIS);
+    }
+
+    /** Scoped switch and time budget: tests use this to reach the cut-short path quickly. */
+    LocalModelRuntime(ModelMetadataStore store, File modelsDirectory, Engine engine,
+            List<CatalogEntry> catalog, boolean enabled, int timeoutMillis) {
         if (store == null) throw new IllegalArgumentException("store is null");
         if (modelsDirectory == null) throw new IllegalArgumentException("models directory is null");
         if (catalog == null) throw new IllegalArgumentException("catalog is null");
@@ -130,6 +190,7 @@ public final class LocalModelRuntime implements Closeable {
         this.modelsDirectory = modelsDirectory;
         this.engine = engine;
         this.enabled = enabled;
+        this.timeoutMillis = timeoutMillis;
     }
 
     public boolean isLoaded() {
@@ -211,6 +272,48 @@ public final class LocalModelRuntime implements Closeable {
         }
         handle = opened;
         return LoadResult.loaded(opened);
+    }
+
+    /**
+     * Asks the loaded model one question, bounded in tokens and time.
+     *
+     * The engine is given {@link #MAX_NEW_TOKENS} and {@link #TIMEOUT_MILLIS}, and the
+     * elapsed time is measured here as well: an engine that returns at or after its
+     * budget is reported as cut short, even when it produced something, because the
+     * caller must be able to say so rather than present a half answer as a whole one.
+     */
+    public GenerationResult generate(String prompt) {
+        if (!enabled) {
+            return GenerationResult.refused(Refusal.NOT_ENABLED, "local model runtime is off");
+        }
+        Handle loaded = handle;
+        if (loaded == null || engine == null) {
+            return GenerationResult.refused(Refusal.NOT_LOADED, "no model is loaded");
+        }
+        String question = prompt == null ? "" : prompt.trim();
+        if (question.isEmpty()) {
+            return GenerationResult.refused(Refusal.PROMPT_INVALID, "type a question first");
+        }
+        if (question.length() > MAX_PROMPT_CHARS) {
+            return GenerationResult.refused(Refusal.PROMPT_INVALID,
+                    "the question is longer than " + MAX_PROMPT_CHARS + " characters");
+        }
+        long started = System.currentTimeMillis();
+        String text;
+        try {
+            text = engine.generate(loaded, question, MAX_NEW_TOKENS, timeoutMillis);
+        } catch (IOException e) {
+            return GenerationResult.refused(Refusal.ENGINE_FAILED,
+                    "the model could not answer: " + e.getMessage());
+        } catch (RuntimeException e) {
+            return GenerationResult.refused(Refusal.ENGINE_FAILED,
+                    "the model failed while answering: " + e.getMessage());
+        }
+        long elapsed = System.currentTimeMillis() - started;
+        if (text == null) {
+            return GenerationResult.refused(Refusal.ENGINE_FAILED, "the model returned nothing");
+        }
+        return GenerationResult.answered(text.trim(), elapsed >= timeoutMillis, elapsed);
     }
 
     /** Releases the loaded model, if there is one. */

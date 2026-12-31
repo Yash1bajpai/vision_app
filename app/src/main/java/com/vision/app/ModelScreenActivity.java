@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,6 +37,11 @@ import java.util.concurrent.Executors;
  * switch, {@link LocalModelFeature#LOAD_ACTION_ENABLED}; with it off no row offers Load
  * and nothing constructs the engine. A load that fails says why in the status line, and
  * leaving the screen releases the model.
+ *
+ * While a model is loaded the screen also takes one short question and shows the answer
+ * in a card of its own. The answer is bounded in tokens and time by the runtime, so a
+ * slow phone cannot hang the screen, and a question that times out or produces nothing
+ * usable is a sentence in the status line rather than an empty card.
  */
 public final class ModelScreenActivity extends Activity {
     private static final int BG = Color.rgb(16, 21, 29);
@@ -211,9 +217,58 @@ public final class ModelScreenActivity extends Activity {
             statusView.setText("Model screen is off.");
             return;
         }
+        if (!state.reply().isEmpty()) {
+            listView.addView(replyView(state.reply()));
+        }
+        if (state.canLoad() && state.loadedId() != null) {
+            listView.addView(promptView());
+        }
         for (ModelScreenState.Row row : state.rows()) {
             listView.addView(rowView(row));
         }
+    }
+
+    /** The question field, shown only while a model is loaded. */
+    private View promptView() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        EditText field = new EditText(this);
+        field.setHint("Ask this model something");
+        field.setHintTextColor(MUTED);
+        field.setTextSize(13);
+        field.setTextColor(TEXT);
+        field.setSingleLine(true);
+        field.setBackground(round(PANEL, 10));
+        field.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+
+        Button ask = actionButton("Ask", BG, MINT);
+        ask.setOnClickListener(v -> onAsk(field));
+        row.addView(ask, actionParams());
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(params);
+        return row;
+    }
+
+    /** The last answer, kept apart from the status line so it reads as the model's words. */
+    private View replyView(String reply) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(12), dp(12));
+        card.setBackground(round(PANEL, 12));
+        card.addView(label("Answer", 11, MUTED));
+        TextView text = label(reply, 14, TEXT);
+        text.setPadding(0, dp(6), 0, 0);
+        card.addView(text);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.setMargins(0, 0, 0, dp(10));
+        card.setLayoutParams(params);
+        return card;
     }
 
     private View rowView(ModelScreenState.Row row) {
@@ -291,6 +346,23 @@ public final class ModelScreenActivity extends Activity {
             } else {
                 state.download(row.id, System.currentTimeMillis());
             }
+            runOnUiThread(this::render);
+        });
+    }
+
+    private void onAsk(EditText field) {
+        if (state == null || state.isBusy()) return;
+        String question = field.getText() == null ? "" : field.getText().toString();
+        if (question.trim().isEmpty()) {
+            statusView.setText("Type a question first.");
+            statusView.setTextColor(WARN);
+            return;
+        }
+        statusView.setText("Thinking\u2026");
+        statusView.setTextColor(MUTED);
+        setButtonsEnabled(false);
+        runWork(() -> {
+            state.generate(question);
             runOnUiThread(this::render);
         });
     }

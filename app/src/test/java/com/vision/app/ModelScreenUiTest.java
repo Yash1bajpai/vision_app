@@ -46,6 +46,8 @@ public class ModelScreenUiTest {
         int opens;
         IOException failure;
         File seenArtifact;
+        String answer = "six times seven is forty-two.";
+        String seenPrompt;
 
         @Override public LocalModelRuntime.Handle open(CatalogEntry entry, File artifact)
                 throws IOException {
@@ -57,6 +59,12 @@ public class ModelScreenUiTest {
                 @Override public String id() { return id; }
                 @Override public void close() { }
             };
+        }
+
+        @Override public String generate(LocalModelRuntime.Handle handle, String prompt,
+                int maxNewTokens, int timeoutMillis) {
+            seenPrompt = prompt;
+            return answer;
         }
     }
 
@@ -281,6 +289,83 @@ public class ModelScreenUiTest {
         assertEquals(1, count(activity, "Delete"));
         assertTrue(new File(modelsDir, "model-a.gguf").isFile());
         capture(activity, "vision-models-loadfailed.png");
+    }
+
+    static EditText field(View view) {
+        if (view instanceof EditText) return (EditText) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                EditText found = field(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    @Test public void aLoadedModelAnswersAQuestionOnTheScreen() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-ask-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        FakeEngine engine = new FakeEngine();
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport, engine);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertNull("no question field before a model is loaded", field(activity.getWindow().getDecorView()));
+
+        button(activity.getWindow().getDecorView(), "Load").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        EditText field = field(activity.getWindow().getDecorView());
+        assertNotNull("a loaded model offers a question field", field);
+        assertEquals("Ask this model something", field.getHint().toString());
+        assertNotNull(button(activity.getWindow().getDecorView(), "Ask"));
+
+        field.setText("what is six times seven?");
+        button(activity.getWindow().getDecorView(), "Ask").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Answer"));
+        assertTrue(shown.toString(), shown.contains("six times seven is forty-two."));
+        String status = null;
+        for (String text : shown) {
+            if (text.startsWith("Answered in")) status = text;
+        }
+        assertNotNull(shown.toString(), status);
+        assertTrue(engine.seenPrompt, engine.seenPrompt.contains("what is six times seven?"));
+        assertTrue(engine.seenPrompt, engine.seenPrompt.contains("<|im_start|>assistant"));
+        capture(activity, "vision-models-answered.png");
+    }
+
+    @Test public void anAnswerThatProducesNothingSaysSoInsteadOfAnEmptyCard() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-asknone-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        FakeEngine engine = new FakeEngine();
+        engine.answer = "   ";
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport, engine);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        button(activity.getWindow().getDecorView(), "Load").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        field(activity.getWindow().getDecorView()).setText("hello");
+        button(activity.getWindow().getDecorView(), "Ask").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(),
+                shown.contains("The model produced nothing usable. Try a shorter question."));
+        assertFalse("no answer card for an empty answer", shown.contains("Answer"));
+        capture(activity, "vision-models-asknone.png");
     }
 
     @Test public void theMainScreenOpensTheModelScreenOnCommand() throws Exception {

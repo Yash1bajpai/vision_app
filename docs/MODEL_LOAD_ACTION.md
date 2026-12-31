@@ -67,7 +67,8 @@ jobs added in 9b.
 
 ## What is still not here
 
-No generation, no prompt handling, no token output, and no wiring into a conversation.
-Loading a model is the last thing this slice does with it. Generation needs a prompt, a
-sampler and a callback, and it should be designed against a model that actually loads on
-his phone, not before.
+No generation in this slice: loading a model is the last thing it does with it. See
+[the first generation](MODEL_GENERATION.md) (slice 9d), which asks one question and shows
+one short answer behind the same switch.
+
+Nothing here is wired into a conversation. A model is loaded, or it is not.

@@ -678,3 +678,18 @@ the row installed and Load offered again; a loaded row shows Loaded, swaps the b
 to Unload, and cannot be deleted until it is unloaded; leaving the screen releases the
 model. Constructing the engine loads no library, so the screen still opens without one.
 9 new JVM tests (454 total); merged 2026-12-31. See `docs/MODEL_LOAD_ACTION.md`.
+
+## Merged: on-device engine, first generation (local-model slice 9d)
+
+The loaded model answers. A question typed on the Models screen goes through
+`LlamaEngine.generate` into `nativeGenerate`, which tokenizes the templated prompt
+(`ChatPrompt`, from the catalog's chatml hint), clears the model's memory, decodes and
+samples greedily until the end token, a 64-token cap or an 8-second deadline checked
+before every token. The runtime measures the elapsed time as well, so an answer that
+returns at or after its budget is reported as cut short even when it produced text, and
+a half answer is never presented as a whole one. The screen shows the answer in its own
+card with the timing, and every other outcome is a sentence in the status line: nothing
+usable, did not finish in time, or the engine's own words. The field and Ask button exist
+only while a model is loaded, on the same `LOAD_ACTION_ENABLED` switch, so a user who
+never opens the screen sees no change. 26 new JVM tests (480 total); merged 2026-12-31.
+See `docs/MODEL_GENERATION.md`.

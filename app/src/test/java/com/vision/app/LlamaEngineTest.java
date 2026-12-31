@@ -50,6 +50,21 @@ public class LlamaEngineTest {
         }
 
         @Override public void close(long handle) { closes++; }
+
+        String answer = "an answer";
+        boolean answerNull;
+        int generates;
+        String seenPrompt;
+        int seenMaxTokens;
+        int seenTimeoutMillis;
+
+        @Override public String generate(long handle, String prompt, int maxTokens, int timeoutMillis) {
+            generates++;
+            seenPrompt = prompt;
+            seenMaxTokens = maxTokens;
+            seenTimeoutMillis = timeoutMillis;
+            return answerNull ? null : answer;
+        }
     }
 
     File artifact() throws IOException {
@@ -129,6 +144,60 @@ public class LlamaEngineTest {
         handle.close();
         handle.close();
         assertEquals(1, library.closes);
+    }
+
+    @Test public void generatePassesTheQuestionAndItsLimitsToTheLibrary() throws Exception {
+        FakeNative library = new FakeNative();
+        LlamaEngine engine = new LlamaEngine(library, 4);
+        LocalModelRuntime.Handle handle = engine.open(entry(), artifact());
+
+        String answer = engine.generate(handle, "what is six times seven?", 64, 8000);
+
+        assertEquals("an answer", answer);
+        assertEquals(1, library.generates);
+        assertEquals("what is six times seven?", library.seenPrompt);
+        assertEquals(64, library.seenMaxTokens);
+        assertEquals(8000, library.seenTimeoutMillis);
+        assertEquals(77L, library.handle);
+    }
+
+    @Test public void generateRefusesAHandleThisEngineDidNotOpen() throws Exception {
+        LlamaEngine engine = new LlamaEngine(new FakeNative(), 4);
+        LocalModelRuntime.Handle foreign = new LocalModelRuntime.Handle() {
+            @Override public String id() { return "someone-else"; }
+            @Override public void close() { }
+        };
+        try {
+            engine.generate(foreign, "hello", 64, 8000);
+            fail("a foreign handle must be refused");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("did not open"));
+        }
+    }
+
+    @Test public void generateRefusesWhenTheLibraryIsMissing() throws Exception {
+        FakeNative library = new FakeNative();
+        LlamaEngine engine = new LlamaEngine(library, 4);
+        LocalModelRuntime.Handle handle = engine.open(entry(), artifact());
+        library.available = false;
+
+        try {
+            engine.generate(handle, "hello", 64, 8000);
+            fail("a missing library must refuse");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("not in this build"));
+        }
+        assertEquals(0, library.generates);
+    }
+
+    @Test public void aNativeNullAnswerReachesTheRuntimeAsAFailure() throws Exception {
+        FakeNative library = new FakeNative();
+        library.answerNull = true;
+        LlamaEngine engine = new LlamaEngine(library, 4);
+        LocalModelRuntime.Handle handle = engine.open(entry(), artifact());
+
+        assertNull(engine.generate(handle, "hello", 64, 8000));
+        assertEquals(1, library.generates);
     }
 
     @Test public void threadCountIsBounded() {
