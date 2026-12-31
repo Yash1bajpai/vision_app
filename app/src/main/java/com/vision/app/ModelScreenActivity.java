@@ -21,8 +21,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The model screen: the catalog, what is installed, and one download or delete at a
- * time through {@link LocalModelManager}.
+ * The model screen: the catalog, what is installed, and one download, delete or load at
+ * a time.
  *
  * The screen adds no source of models and no transfer of its own. It reads the bundled
  * catalog, shows each entry, and calls the manager, which resolves the pinned entry,
@@ -30,6 +30,12 @@ import java.util.concurrent.Executors;
  * {@link LocalModelFeature#MODEL_SCREEN_ENABLED}: with it off the screen shows that the
  * feature is off and offers no controls, so turning the flag off puts the app back
  * exactly where it was.
+ *
+ * An installed row also offers Load, which builds the one runtime the app allows and
+ * opens the model in memory through the JNI bridge. That action is gated by its own
+ * switch, {@link LocalModelFeature#LOAD_ACTION_ENABLED}; with it off no row offers Load
+ * and nothing constructs the engine. A load that fails says why in the status line, and
+ * leaving the screen releases the model.
  */
 public final class ModelScreenActivity extends Activity {
     private static final int BG = Color.rgb(16, 21, 29);
@@ -39,16 +45,25 @@ public final class ModelScreenActivity extends Activity {
     private static final int MINT = Color.rgb(158, 230, 194);
     private static final int WARN = Color.rgb(232, 176, 132);
 
-    /** Test seams: a manager to use and an executor to run work on. */
+    /** Test seams: a manager and a runtime to use, and an executor to run work on. */
     interface ManagerFactory {
         LocalModelManager create(ModelScreenActivity activity);
     }
 
+    interface RuntimeFactory {
+        LocalModelRuntime create(ModelScreenActivity activity);
+    }
+
     private static ManagerFactory managerFactoryForTesting;
+    private static RuntimeFactory runtimeFactoryForTesting;
     private static Executor executorForTesting;
 
     static void setManagerFactoryForTesting(ManagerFactory factory) {
         managerFactoryForTesting = factory;
+    }
+
+    static void setRuntimeFactoryForTesting(RuntimeFactory factory) {
+        runtimeFactoryForTesting = factory;
     }
 
     static void setExecutorForTesting(Executor executor) {
@@ -64,30 +79,52 @@ public final class ModelScreenActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        LocalModelManager manager = managerFactoryForTesting != null
-                ? managerFactoryForTesting.create(this)
-                : buildManager();
-        state = manager == null ? null : new ModelScreenState(manager);
+        if (managerFactoryForTesting != null) {
+            LocalModelManager manager = managerFactoryForTesting.create(this);
+            LocalModelRuntime runtime = runtimeFactoryForTesting == null
+                    ? null : runtimeFactoryForTesting.create(this);
+            state = manager == null ? null : new ModelScreenState(manager, runtime);
+        } else {
+            Parts parts = buildParts();
+            state = parts == null ? null : new ModelScreenState(parts.manager, parts.runtime);
+        }
         buildScreen();
         if (state != null) state.refresh();
         render();
     }
 
     @Override protected void onDestroy() {
+        if (state != null) state.unload();
         worker.shutdownNow();
         super.onDestroy();
     }
 
-    /** The real manager: bundled catalog, private models directory, real transport. */
-    private LocalModelManager buildManager() {
+    /** The manager and the runtime, built once over the same store, directory and catalog. */
+    private static final class Parts {
+        final LocalModelManager manager;
+        final LocalModelRuntime runtime;
+
+        Parts(LocalModelManager manager, LocalModelRuntime runtime) {
+            this.manager = manager;
+            this.runtime = runtime;
+        }
+    }
+
+    /** The real pieces: bundled catalog, private models directory, real transport, JNI engine. */
+    private Parts buildParts() {
         try {
             String json = readCatalogAsset();
             List<CatalogEntry> catalog = ModelCatalog.parse(json);
+            File modelsDirectory = ModelScreenState.modelsDirectory(getFilesDir());
             ModelMetadataStore store = new ModelMetadataStore(
-                    new FileModelMetadataStorage(ModelScreenState.modelsDirectory(getFilesDir())),
+                    new FileModelMetadataStorage(modelsDirectory),
                     LocalModelFeature.MODEL_SCREEN_ENABLED);
-            return new LocalModelManager(store,
-                    ModelScreenState.modelsDirectory(getFilesDir()), new HttpModelTransport(), catalog);
+            LocalModelManager manager = new LocalModelManager(store,
+                    modelsDirectory, new HttpModelTransport(), catalog);
+            // Constructing the engine loads nothing: the library is opened on the first load.
+            LocalModelRuntime runtime = LocalModelRuntime.forModelScreenLoad(store,
+                    modelsDirectory, new LlamaEngine(), catalog);
+            return new Parts(manager, runtime);
         } catch (Exception e) {
             return null;
         }
@@ -150,7 +187,8 @@ public final class ModelScreenActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         root.addView(label("Models are downloaded from the pinned catalog only. "
-                + "Each file is checked against its size, header and checksum before it is recorded.",
+                + "Each file is checked against its size, header and checksum before it is recorded. "
+                + "Loading opens a model in memory on this phone; nothing is sent anywhere.",
                 11, MUTED));
 
         setContentView(root);
@@ -180,34 +218,55 @@ public final class ModelScreenActivity extends Activity {
 
     private View rowView(ModelScreenState.Row row) {
         LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(10), dp(12));
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(12), dp(12));
         card.setBackground(round(PANEL, 12));
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
         TextView title = label(row.title, 15, TEXT);
-        texts.addView(title);
-        TextView detail = label(row.sizeLabel + (row.installed ? "  \u2022  Installed" : ""), 12,
-                row.installed ? MINT : MUTED);
-        texts.addView(detail);
-        card.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(title);
+        String detail = row.loaded ? "  \u2022  Loaded" : (row.installed ? "  \u2022  Installed" : "");
+        card.addView(label(row.sizeLabel + detail, 12, row.installed ? MINT : MUTED));
 
-        Button action = new Button(this);
-        action.setAllCaps(false);
-        action.setTextSize(12);
-        action.setText(row.installed ? "Delete" : "Download");
-        action.setTextColor(row.installed ? WARN : BG);
-        action.setBackground(round(row.installed ? PANEL : MINT, 10));
-        action.setEnabled(!state.isBusy());
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-1, -2);
+        actionsParams.setMargins(0, dp(10), 0, 0);
+        card.addView(actions, actionsParams);
+
+        if (row.installed && state.canLoad()) {
+            Button load = actionButton(row.loaded ? "Unload" : "Load",
+                    row.loaded ? MUTED : BG, row.loaded ? PANEL : MINT);
+            load.setOnClickListener(v -> onLoad(row));
+            actions.addView(load, actionParams());
+        }
+
+        Button action = actionButton(row.installed ? "Delete" : "Download",
+                row.installed ? WARN : BG, row.installed ? PANEL : MINT);
         action.setOnClickListener(v -> onAction(row));
-        card.addView(action, new LinearLayout.LayoutParams(dp(96), dp(38)));
+        actions.addView(action, actionParams());
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.setMargins(0, 0, 0, dp(10));
         card.setLayoutParams(params);
         return card;
+    }
+
+    private Button actionButton(String text, int textColor, int background) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setTextSize(12);
+        button.setText(text);
+        button.setTextColor(textColor);
+        button.setBackground(round(background, 10));
+        button.setEnabled(!state.isBusy());
+        return button;
+    }
+
+    private LinearLayout.LayoutParams actionParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(88), dp(38));
+        params.setMargins(dp(8), 0, 0, 0);
+        return params;
     }
 
     private int colorFor(ModelScreenState.StatusKind kind) {
@@ -236,16 +295,38 @@ public final class ModelScreenActivity extends Activity {
         });
     }
 
+    private void onLoad(ModelScreenState.Row row) {
+        if (state == null || state.isBusy()) return;
+        statusView.setText(row.loaded ? "Unloading\u2026" : "Loading\u2026");
+        statusView.setTextColor(MUTED);
+        setButtonsEnabled(false);
+        final boolean unloading = row.loaded;
+        runWork(() -> {
+            if (unloading) {
+                state.unload();
+            } else {
+                state.load(row.id);
+            }
+            runOnUiThread(this::render);
+        });
+    }
+
     private void setButtonsEnabled(boolean enabled) {
         if (listView == null) return;
         for (int i = 0; i < listView.getChildCount(); i++) {
-            View card = listView.getChildAt(i);
-            if (card instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) card;
-                for (int j = 0; j < group.getChildCount(); j++) {
-                    View child = group.getChildAt(j);
-                    if (child instanceof Button) child.setEnabled(enabled);
-                }
+            setButtonsEnabled(listView.getChildAt(i), enabled);
+        }
+    }
+
+    private void setButtonsEnabled(View view, boolean enabled) {
+        if (view instanceof Button) {
+            view.setEnabled(enabled);
+            return;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                setButtonsEnabled(group.getChildAt(i), enabled);
             }
         }
     }

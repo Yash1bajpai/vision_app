@@ -2,6 +2,7 @@ package com.vision.app;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -178,6 +179,111 @@ public class ModelScreenStateTest {
                 new FakeTransport());
         assertFalse(state.download("model-z", 1L));
         assertEquals("That model is not in the catalog.", state.status());
+    }
+
+    /** A store with model-a installed and its file on disk, plus a runtime over a fake engine. */
+    ModelScreenState loadedState(ModelMetadataStoreTest.FakeStorage storage,
+            LocalModelRuntimeTest.FakeEngine engine) throws Exception {
+        byte[] bytes = artifact();
+        String sha = sha(bytes);
+        List<CatalogEntry> catalog = Arrays.asList(
+                entry("model-a", "model-a.gguf", bytes, sha),
+                entry("model-b", "model-b.gguf", bytes, sha));
+        ModelMetadataStore store = new ModelMetadataStore(storage, true);
+        store.install(new InstalledModel("model-a", "Model model-a", "model-a.gguf", bytes.length,
+                sha, InstalledModel.SOURCE_CATALOG, "Apache-2.0", "chatml", 1L));
+        try (FileOutputStream out = new FileOutputStream(new File(folder.getRoot(), "model-a.gguf"))) {
+            out.write(bytes);
+        }
+        LocalModelManager manager = new LocalModelManager(store, folder.getRoot(),
+                new FakeTransport(), catalog);
+        LocalModelRuntime runtime = new LocalModelRuntime(store, folder.getRoot(), engine, catalog, true);
+        return new ModelScreenState(manager, runtime);
+    }
+
+    @Test public void anInstalledModelLoadsThroughTheRuntimeAndSaysSoByTitle() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+
+        assertTrue(state.canLoad());
+        assertNull(state.loadedId());
+        assertTrue(state.load("model-a"));
+        assertEquals("Loaded Model model-a.", state.status());
+        assertEquals(ModelScreenState.StatusKind.GOOD, state.statusKind());
+        assertEquals("model-a", state.loadedId());
+        assertTrue(state.rows().get(0).loaded);
+        assertFalse(state.rows().get(1).loaded);
+        assertEquals(1, engine.opens);
+        assertEquals("model-a.gguf", engine.seenArtifact.getName());
+        assertFalse(state.isBusy());
+    }
+
+    @Test public void aLoadTheEngineRefusesKeepsItsOwnWords() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        engine.failure = new IOException("not enough memory");
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+
+        assertFalse(state.load("model-a"));
+        assertEquals("Could not load Model model-a: the engine could not open the model: "
+                + "not enough memory.", state.status());
+        assertEquals(ModelScreenState.StatusKind.BAD, state.statusKind());
+        assertNull(state.loadedId());
+        assertFalse(state.rows().get(0).loaded);
+    }
+
+    @Test public void aFileThatNoLongerMatchesItsRecordIsRefusedBeforeTheEngine() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        byte[] truncated = artifact();
+        try (FileOutputStream out = new FileOutputStream(new File(folder.getRoot(), "model-a.gguf"))) {
+            out.write(truncated, 0, truncated.length - 16);
+        }
+
+        assertFalse(state.load("model-a"));
+        assertTrue(state.status(), state.status().startsWith("Could not load Model model-a:"));
+        assertTrue(state.status(), state.status().contains("no longer matches its record"));
+        assertEquals(0, engine.opens);
+    }
+
+    @Test public void loadingSomethingThatIsNotInstalledIsRefusedInPlainWords() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+
+        assertFalse(state.load("model-b"));
+        assertEquals("Install Model model-b before loading it.", state.status());
+        assertEquals(ModelScreenState.StatusKind.BAD, state.statusKind());
+        assertEquals(0, engine.opens);
+    }
+
+    @Test public void withNoRuntimeTheScreenOffersNoLoadAndSaysWhy() throws Exception {
+        byte[] bytes = artifact();
+        ModelScreenState state = state(bytes, new ModelMetadataStoreTest.FakeStorage(), true,
+                new FakeTransport());
+
+        assertFalse(state.canLoad());
+        assertFalse(state.load("model-a"));
+        assertEquals("Loading a model is off.", state.status());
+        assertFalse(state.unload());
+    }
+
+    @Test public void theLoadedModelCannotBeDeletedUntilItIsUnloaded() throws Exception {
+        LocalModelRuntimeTest.FakeEngine engine = new LocalModelRuntimeTest.FakeEngine();
+        ModelScreenState state = loadedState(new ModelMetadataStoreTest.FakeStorage(), engine);
+        assertTrue(state.load("model-a"));
+
+        assertFalse(state.delete("model-a"));
+        assertEquals("Unload Model model-a before deleting it.", state.status());
+        assertEquals(ModelScreenState.StatusKind.BAD, state.statusKind());
+        assertTrue(state.rows().get(0).installed);
+
+        assertTrue(state.unload());
+        assertEquals("Unloaded Model model-a.", state.status());
+        assertNull(state.loadedId());
+        assertFalse(state.rows().get(0).loaded);
+        assertFalse(state.unload());
+
+        assertTrue(state.delete("model-a"));
+        assertEquals("Deleted Model model-a.", state.status());
     }
 
     @Test public void sizesReadInDecimalUnits() {

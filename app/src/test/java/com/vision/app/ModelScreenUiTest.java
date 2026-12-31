@@ -42,6 +42,24 @@ import static org.junit.Assert.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ModelScreenUiTest {
 
+    static final class FakeEngine implements LocalModelRuntime.Engine {
+        int opens;
+        IOException failure;
+        File seenArtifact;
+
+        @Override public LocalModelRuntime.Handle open(CatalogEntry entry, File artifact)
+                throws IOException {
+            opens++;
+            seenArtifact = artifact;
+            if (failure != null) throw failure;
+            final String id = entry.id;
+            return new LocalModelRuntime.Handle() {
+                @Override public String id() { return id; }
+                @Override public void close() { }
+            };
+        }
+    }
+
     static final class FakeTransport implements ModelDownload.Transport {
         byte[] bytes;
         IOException failure;
@@ -69,6 +87,7 @@ public class ModelScreenUiTest {
 
     @After public void clearSeams() {
         ModelScreenActivity.setManagerFactoryForTesting(null);
+        ModelScreenActivity.setRuntimeFactoryForTesting(null);
         ModelScreenActivity.setExecutorForTesting(null);
     }
 
@@ -117,6 +136,11 @@ public class ModelScreenUiTest {
     /** A screen wired to a manager over a real directory and a fake transport. */
     ActivityController<ModelScreenActivity> screen(File modelsDir, byte[] bytes, FakeTransport transport)
             throws Exception {
+        return screen(modelsDir, bytes, transport, new FakeEngine());
+    }
+
+    ActivityController<ModelScreenActivity> screen(File modelsDir, byte[] bytes,
+            FakeTransport transport, FakeEngine engine) throws Exception {
         final ModelMetadataStore store = new ModelMetadataStore(
                 new FileModelMetadataStorage(modelsDir), true);
         final List<CatalogEntry> catalog = Arrays.asList(
@@ -124,6 +148,8 @@ public class ModelScreenUiTest {
                 entry("model-b", "model-b.gguf", bytes, sha(bytes)));
         ModelScreenActivity.setManagerFactoryForTesting(activity ->
                 new LocalModelManager(store, modelsDir, transport, catalog));
+        ModelScreenActivity.setRuntimeFactoryForTesting(activity ->
+                new LocalModelRuntime(store, modelsDir, engine, catalog, true));
         ModelScreenActivity.setExecutorForTesting(Runnable::run);
         return Robolectric.buildActivity(ModelScreenActivity.class).setup();
     }
@@ -188,6 +214,73 @@ public class ModelScreenUiTest {
         assertEquals(2, count(activity, "Download"));
         assertFalse(new File(modelsDir, "model-a.gguf").exists());
         capture(activity, "vision-models-failed.png");
+    }
+
+    @Test public void anInstalledModelLoadsAndUnloadsFromTheScreen() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-load-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        FakeEngine engine = new FakeEngine();
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport, engine);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        assertEquals("nothing installed yet, so nothing to load", 0, count(activity, "Load"));
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, count(activity, "Load"));
+        capture(activity, "vision-models-load-offered.png");
+
+        button(activity.getWindow().getDecorView(), "Load").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        List<String> shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Loaded Model model-a."));
+        assertTrue(shown.toString(), shown.contains("1 MB  \u2022  Loaded"));
+        assertEquals(1, count(activity, "Unload"));
+        assertEquals(0, count(activity, "Load"));
+        assertEquals(1, engine.opens);
+        assertNotNull(engine.seenArtifact);
+        capture(activity, "vision-models-loaded.png");
+
+        button(activity.getWindow().getDecorView(), "Unload").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        shown = texts(activity.getWindow().getDecorView());
+        assertTrue(shown.toString(), shown.contains("Unloaded Model model-a."));
+        assertEquals(1, count(activity, "Load"));
+        assertEquals(1, count(activity, "Delete"));
+        capture(activity, "vision-models-unloaded.png");
+    }
+
+    @Test public void aLoadThatFailsSaysWhyAndKeepsTheRowInstalled() throws Exception {
+        File modelsDir = new File(System.getProperty("java.io.tmpdir"), "vision-models-loadfail-" + System.nanoTime());
+        byte[] bytes = artifact();
+        FakeTransport transport = new FakeTransport();
+        transport.bytes = bytes;
+        FakeEngine engine = new FakeEngine();
+        engine.failure = new IOException("the phone is out of memory");
+        ActivityController<ModelScreenActivity> controller = screen(modelsDir, bytes, transport, engine);
+        ModelScreenActivity activity = controller.get();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        button(activity.getWindow().getDecorView(), "Download").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        button(activity.getWindow().getDecorView(), "Load").performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        String status = null;
+        for (String text : texts(activity.getWindow().getDecorView())) {
+            if (text.startsWith("Could not load")) status = text;
+        }
+        assertNotNull(status);
+        assertTrue(status, status.contains("out of memory"));
+        assertEquals(1, count(activity, "Load"));
+        assertEquals(1, count(activity, "Delete"));
+        assertTrue(new File(modelsDir, "model-a.gguf").isFile());
+        capture(activity, "vision-models-loadfailed.png");
     }
 
     @Test public void theMainScreenOpensTheModelScreenOnCommand() throws Exception {

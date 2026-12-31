@@ -24,9 +24,12 @@ import java.util.Map;
  * One model at a time. A failed load leaves nothing behind: no handle is retained and
  * the runtime reports itself unloaded, so the next attempt starts clean.
  *
- * Nothing in the app constructs this class yet, and {@link LocalModelFeature#RUNTIME_ENABLED}
- * is false, so no load can happen on a device: every call refuses with
- * {@link Refusal#NOT_ENABLED} before touching storage or the engine.
+ * Nothing loads by default. {@link LocalModelFeature#RUNTIME_ENABLED} is false, so a
+ * runtime built the ordinary way refuses every load with {@link Refusal#NOT_ENABLED}
+ * before touching storage or the engine. The one way to get an enabled runtime is
+ * {@link #forModelScreenLoad}, which carries the model screen's own switch
+ * {@link LocalModelFeature#LOAD_ACTION_ENABLED}; the screen's Load button is the only
+ * caller of it, so the switch turns on one action and not the rest of the path.
  */
 public final class LocalModelRuntime implements Closeable {
     public enum Refusal {
@@ -96,7 +99,22 @@ public final class LocalModelRuntime implements Closeable {
         this(store, modelsDirectory, engine, catalog, LocalModelFeature.RUNTIME_ENABLED);
     }
 
-    /** Test seam: exercises the enabled path that the flag keeps closed on a device. */
+    /**
+     * The one enabled runtime in the app: the model screen's Load action, on its own switch.
+     *
+     * Building it is not a decision to load anything; every rule in {@link #load} still
+     * runs, and the switch keeps the whole path closed the moment it is turned off.
+     */
+    public static LocalModelRuntime forModelScreenLoad(ModelMetadataStore store,
+            File modelsDirectory, Engine engine, List<CatalogEntry> catalog) {
+        return new LocalModelRuntime(store, modelsDirectory, engine, catalog,
+                LocalModelFeature.LOAD_ACTION_ENABLED);
+    }
+
+    /**
+     * Scoped switch: a caller that owns its own flag passes it here. The model screen's
+     * load action is the only production caller; tests pass true to exercise that path.
+     */
     LocalModelRuntime(ModelMetadataStore store, File modelsDirectory, Engine engine,
             List<CatalogEntry> catalog, boolean enabled) {
         if (store == null) throw new IllegalArgumentException("store is null");
@@ -116,6 +134,11 @@ public final class LocalModelRuntime implements Closeable {
 
     public boolean isLoaded() {
         return handle != null;
+    }
+
+    /** Whether this runtime was built with its switch on. */
+    public boolean isEnabled() {
+        return enabled;
     }
 
     /** The id of the loaded model, or null when nothing is loaded. */

@@ -49,6 +49,9 @@ with the native build included, reported on the pull request.
 
 ## Tests
 
+See also: [the first load action](MODEL_LOAD_ACTION.md) (slice 9c), which is the first
+code that constructs the engine and calls into this library.
+
 No new JVM tests: this slice adds C++ and build configuration, and the Java behaviour it
 serves is already covered by `LlamaEngineTest` and `LocalModelRuntimeTest`, including
 the case where the library is absent. The build itself is verified by CI on Linux,
